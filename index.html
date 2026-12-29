@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Marché — Marketplace</title>
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#172033;background:#f5f7fb}
+*{box-sizing:border-box}body{margin:0}header{background:#172033;color:white;padding:16px 5%;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header strong{font-size:21px}button,.btn{border:0;border-radius:9px;padding:10px 14px;background:#2257d6;color:#fff;font-weight:650;cursor:pointer}
+button.secondary{background:#e8edf8;color:#172033}button.danger{background:#b42318}input,select,textarea{width:100%;padding:11px;border:1px solid #d4dbea;border-radius:8px;background:#fff;font:inherit;margin:5px 0 12px}
+main{max-width:1100px;margin:24px auto;padding:0 16px}.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.card{background:white;border:1px solid #e4e9f2;border-radius:13px;padding:16px;margin-bottom:14px;box-shadow:0 2px 8px #16213b08}
+.card img{width:100%;height:150px;object-fit:cover;border-radius:9px;background:#edf1f7}
+h1{font-size:26px;margin:8px 0 18px}h2{font-size:19px;margin:0 0 12px}h3{font-size:16px;margin:10px 0 5px}
+small,.muted{color:#68748a}.price{font-size:19px;font-weight:750;margin:8px 0}.hidden{display:none!important}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 18px}.tabs button{background:#e8edf8;color:#172033}.tabs button.active{background:#2257d6;color:white}
+label{font-size:13px;font-weight:650}.notice{padding:12px;border-radius:9px;background:#eef4ff;margin:12px 0}.status{display:inline-block;padding:4px 8px;border-radius:30px;background:#eef1f6;font-size:12px}
+footer{text-align:center;color:#7b8495;padding:30px}
+@media(max-width:600px){header{padding:13px}header strong{width:100%}.card{padding:13px}}
+</style>
+</head>
+<body>
+<header><strong>Marché</strong><div class="row"><span id="who" class="muted" style="color:#d9e2f5"></span><button id="logout" class="secondary hidden">Déconnexion</button></div></header>
+<main>
+<div id="message" class="notice hidden"></div>
+<section id="public">
+<h1>Produits disponibles</h1>
+<div id="catalog" class="grid"><p class="muted">Chargement…</p></div>
+<div class="card" id="authCard"><h2>Créer un compte / Se connecter</h2>
+<div class="row"><div style="flex:1;min-width:220px"><label>Nom</label><input id="authName" placeholder="Nom complet"></div><div style="flex:1;min-width:220px"><label>Email</label><input id="authEmail" type="email" placeholder="nom@exemple.com"></div></div>
+<label>Mot de passe</label><input id="authPassword" type="password" minlength="8" placeholder="8 caractères minimum">
+<div class="row"><button id="register">Créer un compte acheteur</button><button id="login" class="secondary">Connexion</button></div>
+<p class="muted">Après connexion, tu peux demander l'activation d'un compte vendeur.</p></div>
+<div class="card" id="setupCard"><h2>Initialiser le premier administrateur</h2><p class="muted">À faire une seule fois après avoir configuré le secret ADMIN_SETUP_KEY dans Cloudflare.</p>
+<label>Clé de configuration</label><input id="setupKey" type="password">
+<label>Nom de l'administrateur</label><input id="setupName" value="Administrateur">
+<label>Email administrateur</label><input id="setupEmail" type="email">
+<label>Mot de passe (12 caractères minimum)</label><input id="setupPassword" type="password">
+<button onclick="setupAdmin()">Créer l'administrateur</button></div>
+</section>
+
+<section id="dashboard" class="hidden">
+<h1 id="dashTitle">Mon espace</h1>
+<div class="tabs" id="tabs"></div>
+<div id="panel"></div>
+</section>
+</main>
+<footer>Prototype de test — les paiements acheteur/vendeur se font directement entre eux.</footer>
+<script>
+const $=id=>document.getElementById(id);
+let me=null, activeTab="";
+async function api(path,method="GET",data){
+  const r=await fetch("/api"+path,{method,headers:{"Content-Type":"application/json"},body:data?JSON.stringify(data):undefined});
+  const j=await r.json().catch(()=>({error:"Réponse invalide"}));
+  if(!r.ok) throw new Error(j.error||"Erreur");
+  return j;
+}
+function msg(s,bad=false){$("message").textContent=s;$("message").classList.remove("hidden");$("message").style.background=bad?"#fff0ee":"#eef4ff";window.scrollTo({top:0,behavior:"smooth"});}
+function esc(s=""){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function money(n){return new Intl.NumberFormat("fr-FR").format(Number(n||0))+" CDF";}
+async function loadCatalog(){
+  try{const {products}=await api("/products");$("catalog").innerHTML=products.length?products.map(p=>`<article class="card"><img src="${esc(p.image_url||"")}" onerror="this.style.display='none'"><h3>${esc(p.name)}</h3><div class="price">${money(p.price)}</div><p class="muted">${esc(p.description||"")}</p><small>Vendeur : ${esc(p.shop_name||p.seller_name||"Boutique")}</small><p><button onclick="contactSeller(${p.id})">Contacter / commander</button></p></article>`).join(""):"<p class='muted'>Aucun produit pour le moment.</p>";}
+  catch(e){$("catalog").innerHTML="<p>Impossible de charger les produits.</p>";}
+}
+window.contactSeller=async id=>{if(!me){msg("Connecte-toi pour contacter le vendeur.",true);return;}try{const note=prompt("Message au vendeur (ex. Je souhaite acheter ce produit) :","Bonjour, je souhaite acheter ce produit.");if(note===null)return;await api("/orders","POST",{product_id:id,note});msg("Demande envoyée au vendeur. Le paiement et la livraison seront organisés directement avec lui.");}catch(e){msg(e.message,true);}};
+function setTab(name){activeTab=name;renderTabs();renderPanel();}
+function renderTabs(){
+ const role=me?.role;let tabs=role==="admin"?[["admin","Administration"]]:role==="seller"?[["seller","Ma boutique"],["orders","Commandes"],["subscription","Abonnement"]]:[["buyer","Mon compte"],["subscription","Devenir vendeur"]];
+ $("tabs").innerHTML=tabs.map(([k,v])=>`<button class="${activeTab===k?"active":""}" onclick="setTab('${k}')">${v}</button>`).join("");
+}
+window.setTab=setTab;
+async function renderPanel(){
+ const p=$("panel");p.innerHTML="<p>Chargement…</p>";
+ try{
+ if(activeTab==="buyer"){p.innerHTML=`<div class="card"><h2>Mon compte</h2><p>${esc(me.name)} — ${esc(me.email)}</p><p class="muted">Pour vendre sur la plateforme, utilise l'onglet « Devenir vendeur ».</p></div>`;}
+ if(activeTab==="subscription"){
+  const s=await api("/subscription");
+  p.innerHTML=`<div class="card"><h2>Abonnement vendeur</h2><p>Le vendeur paie son abonnement à la plateforme. Il gère ensuite directement ses clients, ses paiements et ses livraisons.</p><p>Statut : <span class="status">${esc(s.status||"Aucun abonnement")}</span></p>
+  <label>Nom de la boutique</label><input id="shopName" placeholder="Ma boutique" value="${esc(s.shop_name||"")}">
+  <label>Plan d'abonnement</label><select id="plan"><option value="mensuel">Mensuel</option><option value="annuel">Annuel</option></select>
+  <label>Opérateur utilisé pour payer la plateforme (facultatif pour la demande test)</label><select id="operator"><option>M-Pesa</option><option>Orange Money</option><option>Airtel Money</option></select>
+  <label>Référence de paiement / commentaire</label><input id="payref" placeholder="Référence ou laisser vide pour demander les instructions">
+  <button onclick="sendSubscription()">Envoyer ma demande</button><p class="muted">En mode test, l'administrateur confirme manuellement l'abonnement.</p></div>`;
+ }
+ if(activeTab==="seller"){
+  const {products}=await api("/my-products");
+  p.innerHTML=`<div class="card"><h2>Ajouter un produit</h2><label>Nom</label><input id="pname"><label>Prix (CDF)</label><input id="pprice" type="number" min="0"><label>Photo (URL publique)</label><input id="pimage" placeholder="https://..."><label>Description</label><textarea id="pdesc" rows="3"></textarea><button onclick="addProduct()">Publier le produit</button></div><h2>Mes produits</h2><div class="grid">${products.map(x=>`<div class="card"><h3>${esc(x.name)}</h3><p>${money(x.price)}</p><button class="danger" onclick="deleteProduct(${x.id})">Supprimer</button></div>`).join("")||"<p class='muted'>Aucun produit.</p>"}</div>`;
+ }
+ if(activeTab==="orders"){
+  const {orders}=await api("/my-orders");
+  p.innerHTML=`<h2>Commandes reçues</h2>${orders.map(o=>`<div class="card"><h3>${esc(o.product_name)}</h3><p>Acheteur : ${esc(o.buyer_name)} (${esc(o.buyer_email)})</p><p>${esc(o.note||"")}</p><span class="status">${esc(o.status)}</span><p><button onclick="updateOrder(${o.id},'contacted')">Marquer comme contacté</button> <button class="secondary" onclick="updateOrder(${o.id},'completed')">Terminer</button></p></div>`).join("")||"<p class='muted'>Aucune commande reçue.</p>"}`;
+ }
+ if(activeTab==="admin"){
+  const d=await api("/admin/overview");
+  p.innerHTML=`<div class="grid"><div class="card"><h3>Utilisateurs</h3><strong>${d.users}</strong></div><div class="card"><h3>Vendeurs actifs</h3><strong>${d.sellers}</strong></div><div class="card"><h3>Produits</h3><strong>${d.products}</strong></div><div class="card"><h3>Demandes d'abonnement</h3><strong>${d.pending}</strong></div></div><h2>Demandes d'abonnement</h2>${d.requests.map(x=>`<div class="card"><h3>${esc(x.shop_name)}</h3><p>${esc(x.name)} — ${esc(x.email)}</p><p>${esc(x.operator||"")} / ${esc(x.payment_reference||"")}</p><button onclick="approve(${x.user_id})">Activer vendeur</button></div>`).join("")||"<p class='muted'>Aucune demande en attente.</p>"}`;
+ }
+ }catch(e){p.innerHTML=`<div class="card">${esc(e.message)}</div>`;}
+}
+window.sendSubscription=async()=>{try{await api("/subscription","POST",{shop_name:$("shopName").value,plan:$("plan").value,operator:$("operator").value,payment_reference:$("payref").value});msg("Demande envoyée. L'administrateur doit confirmer l'abonnement.");renderPanel();}catch(e){msg(e.message,true);}};
+window.addProduct=async()=>{try{await api("/products","POST",{name:$("pname").value,price:Number($("pprice").value),image_url:$("pimage").value,description:$("pdesc").value});msg("Produit ajouté.");renderPanel();loadCatalog();}catch(e){msg(e.message,true);}};
+window.deleteProduct=async id=>{if(!confirm("Supprimer ce produit ?"))return;try{await api("/products/"+id,"DELETE");renderPanel();loadCatalog();}catch(e){msg(e.message,true);}};
+window.updateOrder=async(id,status)=>{try{await api("/orders/"+id,"PATCH",{status});renderPanel();}catch(e){msg(e.message,true);}};
+window.approve=async id=>{try{await api("/admin/approve","POST",{user_id:id});msg("Abonnement activé.");renderPanel();}catch(e){msg(e.message,true);}};
+window.setupAdmin=async()=>{try{await api("/admin/setup","POST",{setup_key:$("setupKey").value,name:$("setupName").value,email:$("setupEmail").value,password:$("setupPassword").value});msg("Administrateur créé. Connecte-toi avec son email et son mot de passe.");}catch(e){msg(e.message,true);}};
+async function refresh(){
+ try{const x=await api("/me");me=x.user;}catch(e){me=null;}
+ $("authCard").classList.toggle("hidden",!!me);$("setupCard").classList.toggle("hidden",!!me);$("dashboard").classList.toggle("hidden",!me);$("logout").classList.toggle("hidden",!me);
+ $("who").textContent=me?me.name+" · "+me.role:"";
+ if(me){$("dashTitle").textContent=me.role==="admin"?"Administration":me.role==="seller"?"Espace vendeur":"Espace acheteur";setTab(me.role==="admin"?"admin":me.role==="seller"?"seller":"buyer");}
+ await loadCatalog();
+}
+$("register").onclick=async()=>{try{await api("/register","POST",{name:$("authName").value,email:$("authEmail").value,password:$("authPassword").value});msg("Compte créé. Tu es connecté.");await refresh();}catch(e){msg(e.message,true);}};
+$("login").onclick=async()=>{try{await api("/login","POST",{email:$("authEmail").value,password:$("authPassword").value});msg("Connexion réussie.");await refresh();}catch(e){msg(e.message,true);}};
+$("logout").onclick=async()=>{await api("/logout","POST",{});await refresh();};
+refresh();
+</script>
+</body></html>
