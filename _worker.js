@@ -1,19 +1,19 @@
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS users (
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS users (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  name TEXT NOT NULL,
  email TEXT NOT NULL UNIQUE,
  password_hash TEXT NOT NULL,
  role TEXT NOT NULL DEFAULT 'buyer',
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS sessions (
+)`,
+  `CREATE TABLE IF NOT EXISTS sessions (
  token_hash TEXT PRIMARY KEY,
  user_id INTEGER NOT NULL,
  expires_at INTEGER NOT NULL,
  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-);
-CREATE TABLE IF NOT EXISTS subscriptions (
+)`,
+  `CREATE TABLE IF NOT EXISTS subscriptions (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  user_id INTEGER NOT NULL UNIQUE,
  shop_name TEXT NOT NULL,
@@ -23,8 +23,8 @@ CREATE TABLE IF NOT EXISTS subscriptions (
  status TEXT NOT NULL DEFAULT 'pending',
  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-);
-CREATE TABLE IF NOT EXISTS products (
+)`,
+  `CREATE TABLE IF NOT EXISTS products (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  seller_id INTEGER NOT NULL,
  name TEXT NOT NULL,
@@ -33,8 +33,8 @@ CREATE TABLE IF NOT EXISTS products (
  image_url TEXT DEFAULT '',
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  FOREIGN KEY(seller_id) REFERENCES users(id)
-);
-CREATE TABLE IF NOT EXISTS orders (
+)`,
+  `CREATE TABLE IF NOT EXISTS orders (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  product_id INTEGER NOT NULL,
  seller_id INTEGER NOT NULL,
@@ -45,8 +45,8 @@ CREATE TABLE IF NOT EXISTS orders (
  FOREIGN KEY(product_id) REFERENCES products(id),
  FOREIGN KEY(seller_id) REFERENCES users(id),
  FOREIGN KEY(buyer_id) REFERENCES users(id)
-);
-`;
+)`
+];
 
 const json = (data, status=200) => new Response(JSON.stringify(data), {
   status, headers: {"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}
@@ -73,7 +73,7 @@ async function currentUser(request,env){
 }
 async function requireUser(request,env){const u=await currentUser(request,env);return u||null;}
 function admin(u){return u?.role==="admin";}
-async function init(env){await env.DB.exec(SCHEMA);}
+async function init(env){for(const statement of SCHEMA) await env.DB.prepare(statement).run();}
 async function createSession(userId,env){
  const token=hex(random(32)), th=await hashText(token), expires=Date.now()+30*24*60*60*1000;
  await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(th,userId,expires).run();
