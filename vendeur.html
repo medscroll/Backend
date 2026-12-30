@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Espace vendeur</title><link rel="stylesheet" href="/style.css"></head>
-<body>
+<body class="dash">
 <header><a class="brand" href="/">← Boutiques</a><div id="auth"></div></header>
 <nav class="tabs" id="tabs"></nav>
 <main id="main"><p>Chargement…</p></main>
@@ -17,10 +17,22 @@ const profileFields = s => field("shop", "Nom de la boutique", s?.shop) + field(
 
 const views = {
   home() {
-    const due = data.reminders.filter(r => !r.done), days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); return d.toDateString(); });
-    const counts = days.map(d => data.orders.filter(o => new Date(o.created_at).toDateString() === d && o.status !== "cancelled").length), max = Math.max(1, ...counts);
-    return `<div class="stats"><div class="card">Encaissé<b>${total(paid())}</b></div><div class="card">Commandes<b>${data.orders.length}</b></div><div class="card">Clients<b>${data.customers.length}</b></div><div class="card">À relancer<b>${due.length}</b></div></div>
-    <div class="card"><h3>Commandes des 7 derniers jours</h3>${days.map((d, i) => `<div class="row" style="flex-wrap:nowrap"><small style="width:34px">${new Date(d).toLocaleDateString("fr-FR", { weekday: "short" })}</small><span class="meter"><i style="width:${counts[i] / max * 100}%"></i></span><small>${counts[i]}</small></div>`).join("")}</div>`;
+    const DAY = 864e5, now = Date.now(), s = data.seller, ok = data.orders.filter(o => o.status !== "cancelled");
+    const week = (a, b) => ok.filter(o => o.created_at > now - a * DAY && o.created_at <= now - b * DAY).length;
+    const cur = week(7, 0), prev = week(14, 7), trend = prev ? `${cur >= prev ? "↑" : "↓"} ${Math.abs(Math.round((cur - prev) / prev * 100))}% sur 7 jours` : "";
+    const pts = [...Array(30)].map((_, i) => { const d = new Date(now - (29 - i) * DAY).toDateString(); return ok.filter(o => new Date(o.created_at).toDateString() === d).length; }), max = Math.max(1, ...pts);
+    const top = {}, loyal = {};
+    ok.forEach(o => { loyal[o.client] = (loyal[o.client] || 0) + 1; JSON.parse(o.items).forEach(i => top[i.name] = (top[i.name] || 0) + i.qty); });
+    const best = t => Object.entries(t).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n, q]) => `${esc(n)} (${q})`).join(", ") || "pas encore de données";
+    const checks = [["Abonnement actif", s.paid_until > now], ["Ville renseignée", s.city], ["5 produits en ligne", data.products.filter(p => p.status === "approved").length >= 5], ["Première vente payée", paid().length]];
+    const card = (t, v, n = "") => `<div class="card">${t}<b>${v}</b><small>${n}</small></div>`;
+    return `<div class="hero"><h1>Bonjour, ${esc(s.shop)} 👋</h1><p>Voici un aperçu de ton activité.</p></div>
+    <div class="stats">${card("Encaissé", total(paid()))}${card("Commandes", data.orders.length, trend)}${card("Clients", data.customers.length)}${card("À relancer", data.reminders.filter(r => !r.done).length)}</div>
+    <div class="card"><h3>Commandes, 30 derniers jours (pic : ${Math.max(...pts)})</h3><svg class="chart" viewBox="0 0 290 100" preserveAspectRatio="none"><polyline points="${pts.map((v, i) => `${i * 10},${98 - v / max * 94}`).join(" ")}"/></svg></div>
+    <div class="card actions"><h3>Actions rapides</h3><button data-tab="products">Ajouter un produit</button><button data-a="promo">Créer une promotion</button><button data-a="share">Partager ma boutique</button><button data-tab="reports">Voir mes statistiques</button></div>
+    <div class="card"><h3>Dernières commandes</h3>${data.orders.slice(0, 4).map(o => `<p>${esc(o.client)} · ${sums(o.usd, o.cdf)} <span class="tag">${STATUS[o.status]}</span></p>`).join("") || "<p>Aucune commande.</p>"}</div>
+    <div class="card"><h3>Performance : ${checks.filter(c => c[1]).length * 25}%</h3>${checks.map(([t, v]) => `<div>${v ? "✅" : "⬜"} ${t}</div>`).join("")}</div>
+    <div class="card"><h3>Conseils</h3><p>Meilleures ventes : ${best(top)}</p><p>Clients fidèles : ${best(loyal)}</p><p>Produits jamais commandés : ${data.products.filter(p => !top[p.name]).length}</p></div>`;
   },
   products() {
     const s = data.seller, p = editing || {};
@@ -90,6 +102,8 @@ const actions = {
   done: id => send("reminders/" + id, "PATCH", {}),
   pay: () => send("payment", "POST", { operator: val("op"), reference: val("ref") }, "Paiement signalé"),
   profile: () => send("profile", "POST", profile()),
+  share() { location.href = "https://wa.me/?text=" + encodeURIComponent(`Visite ma boutique ${data.seller.shop} : ${location.origin}/?s=${data.seller.user_id}`); },
+  promo() { const offer = prompt("Ton offre ? (ex. -10 % sur les parfums)"); if (offer) location.href = "https://wa.me/?text=" + encodeURIComponent(`🔥 ${data.seller.shop} : ${offer}\n${location.origin}/?s=${data.seller.user_id}`); },
   csv() {
     const cell = v => '"' + String(v).replace(/^([=+\-@])/, "'$1").replace(/"/g, '""') + '"';
     const rows = [["Référence", "Date", "Client", "Total USD", "Total FC", "Statut"], ...data.orders.map(o => [o.ref, day(o.created_at), o.client, o.usd, o.cdf, STATUS[o.status]])];

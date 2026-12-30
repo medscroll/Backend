@@ -17,6 +17,7 @@ const SCHEMA = [
   T("settings", "key TEXT PRIMARY KEY, value TEXT NOT NULL"),
   "CREATE INDEX IF NOT EXISTS v2_orders_seller ON v2_orders(seller_id)",
   "CREATE INDEX IF NOT EXISTS v2_orders_ip ON v2_orders(ip, created_at)",
+  "CREATE INDEX IF NOT EXISTS v2_products_status ON v2_products(status,id)",
   "CREATE INDEX IF NOT EXISTS v2_products_seller ON v2_products(seller_id)",
   "CREATE INDEX IF NOT EXISTS v2_customers_seller ON v2_customers(seller_id, name)"
 ];
@@ -79,12 +80,15 @@ async function route(request, env, url) {
   const user = session ? await q("SELECT u.id,u.name,u.email FROM v2_sessions s JOIN v2_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?", await sha(session), now).first() : null;
   if (user) user.admin = user.email.toLowerCase() === String(env.ADMIN_EMAIL || "").trim().toLowerCase();
 
-  if (path === "/api/config") {
+  const catalog = () => all("SELECT p.id,p.name,p.description,p.price,p.currency,p.image,p.available,p.seller_id,s.shop,s.city FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' AND s.paid_until>? ORDER BY p.id DESC LIMIT 200", now);
+  if (path === "/api/config" || path === "/api/home") {
     const s = await settings();
-    return json({ clientId: env.GOOGLE_CLIENT_ID || "", site_name: s.site_name || "Marché", rate: Number(s.rate) || 0, banner_text: s.banner_text || "", banner_image: s.banner_image || "" });
+    const config = { clientId: env.GOOGLE_CLIENT_ID || "", site_name: s.site_name || "Elsimart", rate: Number(s.rate) || 0, banner_text: s.banner_text || "", banner_image: s.banner_image || "" };
+    if (path === "/api/config") return json(config);
+    return json({ config, user: user && { name: user.name, email: user.email, admin: user.admin }, products: await catalog() });
   }
   if (path === "/api/me") return json({ user: user && { name: user.name, email: user.email, admin: user.admin } });
-  if (path === "/api/catalog") return json({ products: await all("SELECT p.id,p.name,p.description,p.price,p.currency,p.image,p.available,p.seller_id,s.shop,s.city FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' AND s.paid_until>? ORDER BY p.id DESC LIMIT 200", now) });
+  if (path === "/api/catalog") return json({ products: await catalog() });
 
   if (path === "/api/auth/google" && method === "POST") {
     need(env.GOOGLE_CLIENT_ID, "GOOGLE_CLIENT_ID n'est pas configuré.", 503);

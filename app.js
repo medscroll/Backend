@@ -20,7 +20,7 @@ const day = ms => new Date(ms).toLocaleDateString("fr-FR");
 const currencies = (sel = "USD") => ["USD", "CDF"].map(c => `<option value="${c}" ${c === sel ? "selected" : ""}>${c === "USD" ? "Dollars ($)" : "Francs (FC)"}</option>`).join("");
 
 // Réduit la photo sur le téléphone avant l'envoi (économise la base gratuite)
-async function compress(file, max = 900, limit = 250000) {
+async function compress(file, max = 700, limit = 120000) {
   const img = await createImageBitmap(file);
   let size = max, quality = 0.8, out;
   do {
@@ -33,8 +33,8 @@ async function compress(file, max = 900, limit = 250000) {
   return out;
 }
 
-async function start() {
-  const config = await api("config"), { user } = await api("me");
+async function start(pre) {
+  const config = pre?.config || await api("config"), { user } = pre || await api("me");
   if ($("#brand")) $("#brand").textContent = config.site_name;
   const box = $("#auth");
   if (user) {
