@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Administration</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><a class="brand" href="/">Administration</a><div id="auth"></div></header>
+<nav class="tabs" id="tabs"></nav>
+<main id="main"><p>Chargement…</p></main>
+<script src="/app.js"></script>
+<script>
+let data, tab = "todo", editing = null;
+const SELLER = { pending: "À vérifier", verified: "Vérifié", rejected: "Refusé", suspended: "Suspendu" };
+const PRODUCT = { pending: "À valider", approved: "En ligne", rejected: "Refusé" };
+const field = (id, label, value = "", extra = "") => `<label for="${id}">${label}</label><input id="${id}" value="${esc(value)}" ${extra}>`;
+const val = id => $("#" + id).value;
+const btn = (action, id, label, cls = "") => `<button class="${cls}" data-a="${action}" data-id="${id}">${label}</button> `;
+
+const product = p => `<div class="card">${p.image ? `<img style="width:120px" src="/img/${esc(p.image)}" alt="">` : ""}<h3>${esc(p.name)}</h3><small>${esc(p.shop)}</small><div class="price">${money(p.price, p.currency)}</div><p>${esc(p.description)}</p><span class="tag">${PRODUCT[p.status]}</span><p>${p.status === "approved" ? "" : btn("pApprove", p.id, "Accepter")}${p.status === "rejected" ? "" : btn("pReject", p.id, "Refuser", "sec")}${btn("edit", p.id, "Modifier", "sec")}${btn("pDelete", p.id, "Supprimer", "red")}</p></div>`;
+const seller = s => `<div class="card"><h3>${esc(s.shop)} <span class="tag">${SELLER[s.status]}</span></h3><p>${esc(s.name)} · ${esc(s.email)}<br><a href="https://wa.me/${esc(s.whatsapp)}">WhatsApp ${esc(s.whatsapp)}</a> ${esc(s.city)}</p>
+  ${s.paid_until > 4e12 ? "<small>Ta boutique</small>" : `<small>Abonnement : ${s.paid_until > Date.now() ? "jusqu'au " + day(s.paid_until) : "inactif"}</small><p>
+  ${s.status === "pending" ? (s.has_id ? `<a href="/api/admin/id/${s.user_id}" target="_blank">Voir la pièce d'identité</a><br><br>` : "") + btn("approve", s.user_id, "Accepter") + btn("reject", s.user_id, "Refuser", "red") : ""}
+  ${s.status === "verified" ? btn("extend", s.user_id, "Offrir des mois", "sec") + btn("suspend", s.user_id, "Suspendre", "red") : ""}
+  ${s.status === "suspended" ? btn("restore", s.user_id, "Réactiver") : ""}</p>`}</div>`;
+
+const views = {
+  todo() {
+    const s = data.sellers.filter(x => x.status === "pending"), p = data.products.filter(x => x.status === "pending");
+    return `<div class="stats"><div class="card">Comptes<b>${data.stats.users}</b></div><div class="card">Commandes<b>${data.stats.orders}</b></div></div>
+      <h2>Vendeurs à vérifier (${s.length})</h2>${s.map(seller).join("")}
+      <h2>Paiements à vérifier (${data.payments.length})</h2>${data.payments.map(x => `<div class="card"><h3>${esc(x.shop)}</h3><p>${esc(x.operator)} · réf. <b>${esc(x.reference)}</b> · ${day(x.created_at)}</p>${btn("payOk", x.id, "Valider")}${btn("payNo", x.id, "Refuser", "red")}</div>`).join("")}
+      <h2>Produits à valider (${p.length})</h2>${p.map(product).join("")}`;
+  },
+  sellers: () => data.sellers.map(seller).join("") || "<p>Aucun vendeur.</p>",
+  products() {
+    const p = editing || {};
+    return `<div class="card"><h3>${editing ? "Modifier : " + esc(p.name) : "Publier dans ma boutique"}</h3>${field("pname", "Nom", p.name)}${field("price", "Prix", p.price, 'type="number" min="0" step="0.01"')}<label for="cur">Devise</label><select id="cur">${currencies(p.currency)}</select><label for="desc">Description</label><textarea id="desc">${esc(p.description)}</textarea>${field("photo", "Photo", "", 'type="file" accept="image/*"')}${btn("save", 0, "Enregistrer")}${editing ? btn("cancel", 0, "Annuler", "sec") : ""}</div>` + data.products.map(product).join("");
+  },
+  settings() {
+    const s = data.settings;
+    return `<div class="card">${field("site_name", "Nom du site", s.site_name)}${field("rate", "Taux : combien de FC pour 1 $", s.rate, 'type="number" min="0"')}<label for="payment_info">Instructions de paiement de l'abonnement (prix, numéros Mobile Money, nom)</label><textarea id="payment_info" rows="5">${esc(s.payment_info)}</textarea>
+      ${field("shop_name", "Nom de MA boutique", s.shop_name)}${field("shop_whatsapp", "WhatsApp de MA boutique", s.shop_whatsapp, 'type="tel"')}
+      ${field("banner_text", "Texte d'accueil", s.banner_text)}${field("banner", "Image d'accueil (bannière)", "", 'type="file" accept="image/*"')}${s.banner_image ? `<img class="banner" src="/img/${esc(s.banner_image)}" alt=""><label><input type="checkbox" id="remove_banner" style="width:auto"> Retirer la bannière</label>` : ""}${btn("settings", 0, "Enregistrer")}</div>`;
+  }
+};
+const TABS = { todo: "À traiter", sellers: "Vendeurs", products: "Produits", settings: "Réglages" };
+function render() {
+  $("#tabs").innerHTML = Object.entries(TABS).map(([k, v]) => `<button class="${k === tab ? "on" : ""}" data-tab="${k}">${v}</button>`).join("");
+  $("#main").innerHTML = views[tab]();
+}
+const load = async () => { data = await api("admin"); render(); };
+const send = async (path, body) => { await api("admin/" + path, "POST", body); editing = null; toast("Fait"); await load(); };
+const askMonths = () => prompt("Combien de mois ?", "1");
+const sellerAct = action => async id => {
+  const body = { user_id: id, action };
+  if (action === "reject" || action === "suspend") { body.note = prompt("Motif (visible par le vendeur) :", ""); if (body.note === null) return; }
+  if (action === "extend") { body.months = askMonths(); if (!body.months) return; }
+  await send("seller", body);
+};
+const actions = {
+  approve: sellerAct("approve"), reject: sellerAct("reject"), suspend: sellerAct("suspend"), restore: sellerAct("restore"), extend: sellerAct("extend"),
+  async payOk(id) { const months = askMonths(); if (months) await send("payment", { id, action: "approve", months }); },
+  async payNo(id) { if (confirm("Refuser ce paiement ?")) await send("payment", { id, action: "reject" }); },
+  pApprove: id => send("review", { id, action: "approve" }),
+  async pReject(id) { const note = prompt("Motif :", ""); if (note !== null) await send("review", { id, action: "reject", note }); },
+  async pDelete(id) { if (confirm("Supprimer ce produit ?")) await send("review", { id, action: "delete" }); },
+  edit(id) { editing = data.products.find(p => p.id === id); tab = "products"; render(); scrollTo(0, 0); },
+  cancel() { editing = null; render(); },
+  async save() {
+    const file = $("#photo").files[0];
+    await send("product", { id: editing?.id, name: val("pname"), price: val("price"), currency: val("cur"), description: val("desc"), image: file ? await compress(file) : "" });
+  },
+  async settings() {
+    const body = Object.fromEntries(["site_name", "rate", "payment_info", "shop_name", "shop_whatsapp", "banner_text"].map(k => [k, val(k)]));
+    const file = $("#banner").files[0];
+    if (file) body.banner = await compress(file, 1400, 350000);
+    if ($("#remove_banner")?.checked) body.remove_banner = true;
+    await send("settings", body);
+  }
+};
+document.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (b?.dataset.tab) { tab = b.dataset.tab; editing = null; render(); }
+  else if (b?.dataset.a) { b.disabled = true; run(() => actions[b.dataset.a](Number(b.dataset.id))).finally(() => b.disabled = false); }
+});
+run(async () => {
+  const { user } = await start();
+  if (!user) return $("#main").innerHTML = "<div class='card'>Connecte-toi avec ton compte Google administrateur.</div>";
+  if (!user.admin) return $("#main").innerHTML = "<div class='card'>Accès refusé : ce compte n'est pas administrateur.</div>";
+  await load();
+});
+</script>
+</body></html>

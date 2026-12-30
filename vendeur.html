@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Espace vendeur</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><a class="brand" href="/">← Boutiques</a><div id="auth"></div></header>
+<nav class="tabs" id="tabs"></nav>
+<main id="main"><p>Chargement…</p></main>
+<script src="/app.js"></script>
+<script>
+let data, tab = "home", editing = null;
+const STATUS = { new: "Nouvelle", contacted: "Contacté", paid: "Payée", done: "Terminée", cancelled: "Annulée" };
+const PSTATUS = { pending: "En attente d'accord", approved: "En ligne", rejected: "Refusé" };
+const paid = () => data.orders.filter(o => o.status === "paid" || o.status === "done");
+const total = list => sums(list.reduce((a, o) => a + o.usd, 0), list.reduce((a, o) => a + o.cdf, 0));
+const lines = o => JSON.parse(o.items).map(i => `${i.qty} × ${esc(i.name)}`).join(", ");
+const field = (id, label, value = "", extra = "") => `<label for="${id}">${label}</label><input id="${id}" value="${esc(value)}" ${extra}>`;
+const profileFields = s => field("shop", "Nom de la boutique", s?.shop) + field("whatsapp", "Numéro WhatsApp", s?.whatsapp, 'type="tel" placeholder="0812345678"') + field("city", "Ville", s?.city);
+
+const views = {
+  home() {
+    const due = data.reminders.filter(r => !r.done), days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); return d.toDateString(); });
+    const counts = days.map(d => data.orders.filter(o => new Date(o.created_at).toDateString() === d && o.status !== "cancelled").length), max = Math.max(1, ...counts);
+    return `<div class="stats"><div class="card">Encaissé<b>${total(paid())}</b></div><div class="card">Commandes<b>${data.orders.length}</b></div><div class="card">Clients<b>${data.customers.length}</b></div><div class="card">À relancer<b>${due.length}</b></div></div>
+    <div class="card"><h3>Commandes des 7 derniers jours</h3>${days.map((d, i) => `<div class="row" style="flex-wrap:nowrap"><small style="width:34px">${new Date(d).toLocaleDateString("fr-FR", { weekday: "short" })}</small><span class="meter"><i style="width:${counts[i] / max * 100}%"></i></span><small>${counts[i]}</small></div>`).join("")}</div>`;
+  },
+  products() {
+    const s = data.seller, p = editing || {};
+    const form = s.paid_until > Date.now() ? `<div class="card"><h3>${editing ? "Modifier" : "Ajouter un produit"}</h3>${field("pname", "Nom", p.name)}${field("price", "Prix", p.price, 'type="number" min="0" step="0.01"')}<label for="cur">Devise</label><select id="cur">${currencies(p.currency)}</select><label for="desc">Description</label><textarea id="desc">${esc(p.description)}</textarea>${field("photo", "Photo", "", 'type="file" accept="image/*"')}<button data-a="saveProduct">Envoyer pour validation</button> ${editing ? '<button class="sec" data-a="cancel">Annuler</button>' : ""}</div>` : `<div class="card">Ton abonnement n'est pas actif. Va dans « Abonnement » pour publier.</div>`;
+    return form + data.products.map(x => `<div class="card">${x.image ? `<img style="width:80px" src="/img/${esc(x.image)}" alt="">` : ""}<h3>${esc(x.name)}</h3>${money(x.price, x.currency)} <span class="tag">${PSTATUS[x.status]}</span> ${x.available ? "" : '<span class="tag">Épuisé</span>'}<p><small>${esc(x.note)}</small></p><button class="sec" data-a="edit" data-id="${x.id}">Modifier</button> <button class="sec" data-a="stock" data-id="${x.id}">${x.available ? "Marquer épuisé" : "Remettre en stock"}</button> <button class="red" data-a="del" data-k="products" data-id="${x.id}">Supprimer</button></div>`).join("");
+  },
+  orders() {
+    return `<details class="card"><summary>Noter une vente faite hors du site</summary>${field("mclient", "Client")}${field("mlabel", "Article")}${field("mamount", "Montant", "", 'type="number" min="0" step="0.01"')}<select id="mcur">${currencies()}</select><button data-a="manual">Enregistrer comme payée</button></details>` +
+      (data.orders.map(o => `<div class="card"><b>${esc(o.ref)}</b> · ${day(o.created_at)}<h3>${esc(o.client)} ${o.phone ? `<a href="https://wa.me/${esc(o.phone)}">WhatsApp</a>` : ""}</h3><div>${lines(o)}</div><div class="price">${sums(o.usd, o.cdf)}</div><select data-status="${o.id}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === o.status ? "selected" : ""}>${v}</option>`).join("")}</select></div>`).join("") || "<p class='muted'>Aucune commande.</p>");
+  },
+  customers() {
+    return `<div class="card">${field("kname", "Nom")}${field("kphone", "Téléphone", "", 'type="tel"')}<button data-a="addCustomer">Ajouter le client</button></div>` + data.customers.map(c => `<div class="card"><b>${esc(c.name)}</b> ${esc(c.phone)}<br><small>${data.orders.filter(o => o.client === c.name).length} commande(s)</small><br><button class="red" data-a="del" data-k="customers" data-id="${c.id}">Supprimer</button></div>`).join("");
+  },
+  reminders() {
+    return `<div class="card"><label for="rclient">Client</label><input id="rclient" list="clients"><datalist id="clients">${data.customers.map(c => `<option value="${esc(c.name)}">`).join("")}</datalist>${field("rdue", "Date", "", 'type="date"')}${field("rnote", "Note")}<button data-a="addReminder">Programmer la relance</button></div>` +
+      data.reminders.map(r => `<div class="card"><b>${esc(r.client)}</b> · ${esc(r.due)} <span class="tag">${r.done ? "Faite" : "À faire"}</span><p>${esc(r.note)}</p>${r.done ? "" : `<button data-a="done" data-id="${r.id}">Fait</button> `}<button class="red" data-a="del" data-k="reminders" data-id="${r.id}">Supprimer</button></div>`).join("");
+  },
+  reports() {
+    const list = paid(), pending = data.orders.filter(o => o.status === "new" || o.status === "contacted");
+    return `<div class="stats"><div class="card">Encaissé<b>${total(list)}</b></div><div class="card">En attente<b>${total(pending)}</b></div><div class="card">Ventes payées<b>${list.length}</b></div><div class="card">Annulées<b>${data.orders.filter(o => o.status === "cancelled").length}</b></div></div><button data-a="csv">Exporter en CSV</button>`;
+  },
+  account() {
+    const s = data.seller, waiting = data.payments.some(p => p.status === "pending");
+    return `<div class="card"><h3>Abonnement</h3><p>${s.paid_until > 4e12 ? "Boutique de l'administrateur (sans abonnement)" : s.paid_until > Date.now() ? "Actif jusqu'au <b>" + day(s.paid_until) + "</b>" : "<b>Inactif</b> : tes produits ne sont pas visibles."}</p><p style="white-space:pre-line">${esc(data.payment_info) || "L'administrateur n'a pas encore indiqué comment payer."}</p>
+    ${waiting ? "<p class='tag'>Paiement en cours de vérification</p>" : `<label for="op">Opérateur</label><select id="op"><option>M-Pesa</option><option>Orange Money</option><option>Airtel Money</option></select>${field("ref", "Référence de la transaction")}<button data-a="pay">J'ai payé</button>`}
+    ${data.payments.map(p => `<p><small>${day(p.created_at)} · ${esc(p.reference)} · ${{ pending: "en attente", approved: "validé", rejected: "refusé" }[p.status]}</small></p>`).join("")}</div>
+    <div class="card"><h3>Ma boutique</h3>${profileFields(s)}<button data-a="profile">Enregistrer</button></div>`;
+  }
+};
+const TABS = { home: "Accueil", products: "Produits", orders: "Commandes", customers: "Clients", reminders: "Relances", reports: "Rapports", account: "Abonnement" };
+
+function render() {
+  const s = data.seller;
+  if (!s || s.status === "rejected") {
+    $("#tabs").innerHTML = "";
+    $("#main").innerHTML = `<div class="card"><h2>Ouvrir ma boutique</h2>${s ? `<p class="tag">Demande refusée. ${esc(s.note)}</p>` : ""}${profileFields(s)}${field("idphoto", "Photo de ta pièce d'identité", "", 'type="file" accept="image/*"')}<p><small>Vue uniquement par l'administrateur, puis effacée après sa décision.</small></p><button data-a="apply">Envoyer ma demande</button></div>`;
+  } else if (s.status !== "verified") {
+    $("#tabs").innerHTML = "";
+    $("#main").innerHTML = `<div class="card"><h2>${s.status === "pending" ? "Vérification en cours" : "Boutique suspendue"}</h2><p>${s.status === "pending" ? "L'administrateur vérifie ta pièce d'identité. Reviens plus tard." : esc(s.note)}</p></div>`;
+  } else {
+    $("#tabs").innerHTML = Object.entries(TABS).map(([k, v]) => `<button class="${k === tab ? "on" : ""}" data-tab="${k}">${v}</button>`).join("");
+    $("#main").innerHTML = views[tab]();
+  }
+}
+const load = async () => { data = await api("seller"); render(); };
+const send = async (path, method, body, message = "Enregistré") => { await api("seller/" + path, method, body); editing = null; toast(message); await load(); };
+const val = id => $("#" + id).value;
+const profile = () => ({ shop: val("shop"), whatsapp: val("whatsapp"), city: val("city") });
+
+const actions = {
+  async apply() {
+    const file = $("#idphoto").files[0];
+    if (!file) throw new Error("Ajoute la photo de ta pièce d'identité.");
+    await send("apply", "POST", { ...profile(), id_image: await compress(file, 1400, 550000) }, "Demande envoyée");
+  },
+  async saveProduct() {
+    const file = $("#photo").files[0];
+    await send("products", "POST", { id: editing?.id, name: val("pname"), price: val("price"), currency: val("cur"), description: val("desc"), image: file ? await compress(file) : "" }, "Produit envoyé");
+  },
+  edit(id) { editing = data.products.find(p => p.id === id); render(); scrollTo(0, 0); },
+  cancel() { editing = null; render(); },
+  stock: id => send("products/" + id, "PATCH", { available: !data.products.find(p => p.id === id).available }),
+  async del(id, button) { if (confirm("Supprimer ?")) await send(button.dataset.k + "/" + id, "DELETE", undefined, "Supprimé"); },
+  manual: () => send("orders", "POST", { client: val("mclient"), label: val("mlabel"), amount: val("mamount"), currency: val("mcur"), paid: true }),
+  addCustomer: () => send("customers", "POST", { name: val("kname"), phone: val("kphone") }),
+  addReminder: () => send("reminders", "POST", { client: val("rclient"), due: val("rdue"), note: val("rnote") }),
+  done: id => send("reminders/" + id, "PATCH", {}),
+  pay: () => send("payment", "POST", { operator: val("op"), reference: val("ref") }, "Paiement signalé"),
+  profile: () => send("profile", "POST", profile()),
+  csv() {
+    const cell = v => '"' + String(v).replace(/^([=+\-@])/, "'$1").replace(/"/g, '""') + '"';
+    const rows = [["Référence", "Date", "Client", "Total USD", "Total FC", "Statut"], ...data.orders.map(o => [o.ref, day(o.created_at), o.client, o.usd, o.cdf, STATUS[o.status]])];
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + rows.map(r => r.map(cell).join(";")).join("\n")], { type: "text/csv" }));
+    a.download = "commandes.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+};
+document.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (b?.dataset.tab) { tab = b.dataset.tab; editing = null; render(); }
+  else if (b?.dataset.a) { b.disabled = true; run(() => actions[b.dataset.a](Number(b.dataset.id), b)).finally(() => b.disabled = false); }
+});
+document.addEventListener("change", e => { if (e.target.dataset.status) run(() => send("orders/" + e.target.dataset.status, "PATCH", { status: e.target.value })); });
+
+run(async () => {
+  const { user } = await start();
+  if (!user) return $("#main").innerHTML = `<div class="card"><h2>Vendre ici</h2><p>Connecte-toi avec Google (bouton en haut) pour ouvrir ta boutique. Il te faudra une pièce d'identité et un numéro WhatsApp.</p></div>`;
+  await load();
+});
+</script>
+</body></html>

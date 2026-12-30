@@ -1,185 +1,315 @@
-const COOKIE = "market_session";
-const ITERATIONS = 100000;
-const encoder = new TextEncoder();
-
+// Backend unique (Cloudflare Pages + D1).
+// Liaison D1 : DB. Variables : GOOGLE_CLIENT_ID, ADMIN_EMAIL, ADMIN_PATH (facultatif).
+const DAY = 864e5, FOREVER = 4102444800000;
+const T = (name, cols) => `CREATE TABLE IF NOT EXISTS v2_${name}(${cols})`;
+const ID = "id INTEGER PRIMARY KEY AUTOINCREMENT";
 const SCHEMA = [
-`CREATE TABLE IF NOT EXISTS users (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- email TEXT NOT NULL UNIQUE,
- password_hash TEXT NOT NULL,
- salt TEXT NOT NULL,
- role TEXT NOT NULL DEFAULT 'seller',
- seller_status TEXT NOT NULL DEFAULT 'pending',
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`,
-`CREATE TABLE IF NOT EXISTS sessions (
- token_hash TEXT PRIMARY KEY,
- user_id INTEGER NOT NULL,
- expires_at INTEGER NOT NULL,
- FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-)`,
-`CREATE TABLE IF NOT EXISTS shops (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- seller_id INTEGER NOT NULL UNIQUE,
- name TEXT NOT NULL,
- whatsapp TEXT DEFAULT '',
- status TEXT NOT NULL DEFAULT 'pending',
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- FOREIGN KEY(seller_id) REFERENCES users(id)
-)`,
-`CREATE TABLE IF NOT EXISTS products (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- seller_id INTEGER NOT NULL,
- shop_id INTEGER NOT NULL,
- name TEXT NOT NULL,
- description TEXT DEFAULT '',
- price REAL NOT NULL,
- currency TEXT NOT NULL CHECK(currency IN ('CDF','USD')),
- image_url TEXT DEFAULT '',
- whatsapp TEXT DEFAULT '',
- status TEXT NOT NULL DEFAULT 'pending',
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- FOREIGN KEY(seller_id) REFERENCES users(id),
- FOREIGN KEY(shop_id) REFERENCES shops(id)
-)`,
-`CREATE TABLE IF NOT EXISTS orders (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- seller_id INTEGER NOT NULL,
- buyer_name TEXT DEFAULT '',
- status TEXT NOT NULL DEFAULT 'new',
- items_json TEXT NOT NULL,
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- FOREIGN KEY(seller_id) REFERENCES users(id)
-)`,
-`CREATE TABLE IF NOT EXISTS subscriptions (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- seller_id INTEGER NOT NULL,
- plan TEXT NOT NULL,
- operator TEXT NOT NULL,
- reference TEXT NOT NULL,
- status TEXT NOT NULL DEFAULT 'pending',
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- FOREIGN KEY(seller_id) REFERENCES users(id)
-)`
+  T("users", `${ID}, sub TEXT NOT NULL UNIQUE, email TEXT NOT NULL, name TEXT NOT NULL`),
+  T("sessions", "token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL"),
+  T("sellers", "user_id INTEGER PRIMARY KEY, shop TEXT NOT NULL, whatsapp TEXT NOT NULL, city TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', note TEXT DEFAULT '', paid_until INTEGER NOT NULL DEFAULT 0"),
+  T("ids", "user_id INTEGER PRIMARY KEY, data TEXT NOT NULL"),
+  T("payments", `${ID}, user_id INTEGER NOT NULL, operator TEXT, reference TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', months INTEGER DEFAULT 0, created_at INTEGER NOT NULL`),
+  T("products", `${ID}, seller_id INTEGER NOT NULL, name TEXT NOT NULL, description TEXT DEFAULT '', price REAL NOT NULL, currency TEXT NOT NULL, image TEXT DEFAULT '', available INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'pending', note TEXT DEFAULT ''`),
+  T("images", "key TEXT PRIMARY KEY, data TEXT NOT NULL"),
+  T("orders", `${ID}, ref TEXT NOT NULL, seller_id INTEGER NOT NULL, buyer_id INTEGER, client TEXT NOT NULL, phone TEXT DEFAULT '', items TEXT NOT NULL, usd REAL NOT NULL DEFAULT 0, cdf REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', ip TEXT DEFAULT '', created_at INTEGER NOT NULL`),
+  T("customers", `${ID}, seller_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT DEFAULT ''`),
+  T("reminders", `${ID}, seller_id INTEGER NOT NULL, client TEXT NOT NULL, note TEXT DEFAULT '', due TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0`),
+  T("settings", "key TEXT PRIMARY KEY, value TEXT NOT NULL"),
+  "CREATE INDEX IF NOT EXISTS v2_orders_seller ON v2_orders(seller_id)",
+  "CREATE INDEX IF NOT EXISTS v2_orders_ip ON v2_orders(ip, created_at)",
+  "CREATE INDEX IF NOT EXISTS v2_products_seller ON v2_products(seller_id)",
+  "CREATE INDEX IF NOT EXISTS v2_customers_seller ON v2_customers(seller_id, name)"
 ];
+let ready, jwks, jwksAt = 0;
+const init = db => ready ||= db.batch(SCHEMA.map(s => db.prepare(s))).catch(e => { ready = null; throw e; });
 
-const json = (data, status=200, headers={}) => new Response(JSON.stringify(data), {
- status, headers: {"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers}
-});
-const fail = (message,status=400)=>json({error:message},status);
-const random = n => crypto.getRandomValues(new Uint8Array(n));
-const b64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
-const fromB64 = s => Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
-async function sha(text){return b64(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(text))))}
-async function passwordHash(password,salt){
- const key=await crypto.subtle.importKey("raw",encoder.encode(password),"PBKDF2",false,["deriveBits"]);
- const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt:fromB64(salt),iterations:ITERATIONS,hash:"SHA-256"},key,256);
- return b64(new Uint8Array(bits));
+class Bad extends Error { constructor(m, status = 400) { super(m); this.status = status; } }
+const need = (ok, message, status) => { if (!ok) throw new Bad(message, status); };
+const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers } });
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+const random = n => hex(crypto.getRandomValues(new Uint8Array(n)));
+const sha = async s => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+const txt = (v, max) => String(v ?? "").trim().slice(0, max);
+const amount = v => { const n = Number(v); need(v !== "" && Number.isFinite(n) && n >= 0 && n <= 1e10, "Montant invalide."); return Math.round(n * 100) / 100; };
+const currency = v => { need(v === "USD" || v === "CDF", "Devise invalide."); return v; };
+const phone = v => { let d = String(v ?? "").replace(/\D/g, ""); if (d.length === 10 && d[0] === "0") d = "243" + d.slice(1); need(d.length >= 9 && d.length <= 15, "Numéro WhatsApp invalide."); return d; };
+const jpegData = (v, max) => { const p = "data:image/jpeg;base64,"; need(typeof v === "string" && v.startsWith(p), "Image invalide."); need(v.length <= max, "Image trop lourde."); return v.slice(p.length); };
+function jpeg(b64, cache) {
+  const s = atob(b64), bytes = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+  return new Response(bytes, { headers: { "Content-Type": "image/jpeg", "Cache-Control": cache, "X-Content-Type-Options": "nosniff" } });
 }
-async function readBody(req){try{return await req.json()}catch{return null}}
-function validEmail(s){return typeof s==="string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) && s.length<=190}
-function cookie(token){return `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800`}
-function clearCookie(){return `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`}
-function getCookie(req){return (req.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(COOKIE+"="))?.slice(COOKIE.length+1)||""}
-let schemaReady;
-async function init(db){
- if(!schemaReady) schemaReady=(async()=>{for(const sql of SCHEMA) await db.prepare(sql).run();})();
- return schemaReady;
-}
-async function currentUser(req,db){
- const token=getCookie(req);if(!token)return null;
- const hash=await sha(token);
- const row=await db.prepare(`SELECT u.id,u.email,u.role,u.seller_status FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`).bind(hash,Date.now()).first();
- return row||null;
-}
-async function requireUser(req,db){const u=await currentUser(req,db);if(!u)throw new Error("Connexion requise.");return u}
-function admin(u){if(u.role!=="admin")throw new Error("Accès administrateur refusé.");}
-function seller(u){if(u.role!=="seller"||u.seller_status!=="approved")throw new Error("Compte vendeur non encore approuvé.");}
-async function session(db,userId){
- const token=b64(random(32)),hash=await sha(token);
- await db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(hash,userId,Date.now()+7*86400000).run();
- return token;
-}
-async function register(req,env){
- const b=await readBody(req);if(!b||!validEmail(b.email)||typeof b.password!=="string"||b.password.length<10)return fail("E-mail invalide ou mot de passe trop court (10 caractères minimum).");
- const email=b.email.trim().toLowerCase(),salt=b64(random(16)),hash=await passwordHash(b.password,salt);
- try{
-  const r=await env.DB.prepare("INSERT INTO users(email,password_hash,salt,role,seller_status) VALUES(?,?,?,'seller','pending')").bind(email,hash,salt).run();
-  await env.DB.prepare("INSERT INTO shops(seller_id,name,status) VALUES(?,?,?)").bind(r.meta.last_row_id,email.split("@")[0],"pending").run();
-  return json({ok:true,message:"Demande vendeur enregistrée. Attendez l'approbation."},201);
- }catch{return fail("Cette adresse e-mail est déjà utilisée.");}
-}
-async function login(req,env){
- const b=await readBody(req);if(!b||!validEmail(b.email)||typeof b.password!=="string")return fail("Informations invalides.");
- const u=await env.DB.prepare("SELECT id,email,role,seller_status,password_hash,salt FROM users WHERE email=?").bind(b.email.trim().toLowerCase()).first();
- if(!u||await passwordHash(b.password,u.salt)!==u.password_hash)return fail("E-mail ou mot de passe incorrect.",401);
- const token=await session(env.DB,u.id);
- return json({user:{id:u.id,email:u.email,role:u.role,seller_status:u.seller_status}},200,{"set-cookie":cookie(token)});
-}
-async function setupAdmin(req,env){
- const b=await readBody(req);
- if(!env.ADMIN_SETUP_KEY)return fail("Le secret ADMIN_SETUP_KEY n'est pas configuré dans Cloudflare.",503);
- if(!b||b.key!==env.ADMIN_SETUP_KEY)return fail("Clé d'initialisation incorrecte.",403);
- if(!validEmail(b.email)||typeof b.password!=="string"||b.password.length<12)return fail("E-mail invalide ou mot de passe inférieur à 12 caractères.");
- const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role='admin'").first();
- if(count.n>0)return fail("L'administrateur existe déjà.",409);
- const salt=b64(random(16)),hash=await passwordHash(b.password,salt);
- const r=await env.DB.prepare("INSERT INTO users(email,password_hash,salt,role,seller_status) VALUES(?,?,?,'admin','approved')").bind(b.email.trim().toLowerCase(),hash,salt).run();
- const token=await session(env.DB,r.meta.last_row_id);
- return json({user:{id:r.meta.last_row_id,email:b.email,role:"admin"}},200,{"set-cookie":cookie(token)});
-}
-async function handle(req,env){
- const url=new URL(req.url),p=url.pathname,m=req.method,db=env.DB;
- if(p==="/api/health")return json({ok:true});
- if(p==="/api/auth/register"&&m==="POST")return register(req,env);
- if(p==="/api/auth/login"&&m==="POST")return login(req,env);
- if(p==="/api/auth/logout"&&m==="POST"){const t=getCookie(req);if(t)await db.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha(t)).run();return json({ok:true},200,{"set-cookie":clearCookie()})}
- if(p==="/api/auth/me"&&m==="GET"){const u=await currentUser(req,db);return u?json({user:u}):fail("Non connecté.",401)}
- if(p==="/api/admin/setup"&&m==="POST")return setupAdmin(req,env);
+const cookie = (value, age) => ({ "Set-Cookie": `session=${value}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${age}` });
+const token = r => (r.headers.get("Cookie") || "").match(/(?:^|;\s*)session=([a-f0-9]+)/)?.[1] || "";
 
- if(p==="/api/products"&&m==="GET"){
-  const q=(url.searchParams.get("q")||"").slice(0,100),c=url.searchParams.get("currency")||"";
-  let sql="SELECT p.id,p.name,p.description,p.price,p.currency,p.image_url,p.whatsapp,s.name AS shop_name FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.status='approved' AND s.status='approved'";
-  const args=[];if(q){sql+=" AND (p.name LIKE ? OR s.name LIKE ?)";args.push("%"+q+"%","%"+q+"%")}if(c==="CDF"||c==="USD"){sql+=" AND p.currency=?";args.push(c)}sql+=" ORDER BY p.created_at DESC LIMIT 100";
-  const rows=await db.prepare(sql).bind(...args).all();return json({products:rows.results||[]});
- }
- if(p==="/api/orders"&&m==="POST"){
-  const b=await readBody(req);if(!b||!Array.isArray(b.items)||!b.items.length||b.items.length>30)return fail("Panier invalide.");
-  const ids=[...new Set(b.items.map(Number).filter(Number.isInteger))];if(!ids.length)return fail("Panier vide.");
-  const placeholders=ids.map(()=>"?").join(",");
-  const rows=(await db.prepare(`SELECT id,seller_id,name,price,currency FROM products WHERE status='approved' AND id IN (${placeholders})`).bind(...ids).all()).results;
-  if(rows.length!==ids.length)return fail("Un produit n'est plus disponible.");
-  const groups={};for(const x of rows)(groups[x.seller_id]??=[]).push(x);
-  for(const [sellerId,items] of Object.entries(groups))await db.prepare("INSERT INTO orders(seller_id,items_json) VALUES(?,?)").bind(Number(sellerId),JSON.stringify(items)).run();
-  return json({ok:true});
- }
- if(p.startsWith("/api/")){
-  let u;try{u=await requireUser(req,db)}catch(e){return fail(e.message,401)}
-  if(p==="/api/seller/dashboard"&&m==="GET"){try{seller(u)}catch(e){return fail(e.message,403)}const a=await db.prepare("SELECT COUNT(*) n FROM products WHERE seller_id=?").bind(u.id).first(),b=await db.prepare("SELECT COUNT(*) n FROM orders WHERE seller_id=?").bind(u.id).first();return json({products:a.n,orders:b.n,status:u.seller_status})}
-  if(p==="/api/seller/products"&&m==="GET"){try{seller(u)}catch(e){return fail(e.message,403)}const r=await db.prepare("SELECT id,name,price,currency,status FROM products WHERE seller_id=? ORDER BY id DESC").bind(u.id).all();return json({products:r.results})}
-  if(p==="/api/seller/products"&&m==="POST"){try{seller(u)}catch(e){return fail(e.message,403)}const b=await readBody(req);if(!b||typeof b.name!=="string"||!b.name.trim()||!Number.isFinite(Number(b.price))||Number(b.price)<=0||!["CDF","USD"].includes(b.currency))return fail("Informations produit invalides.");const shop=await db.prepare("SELECT id FROM shops WHERE seller_id=?").bind(u.id).first();await db.prepare("INSERT INTO products(seller_id,shop_id,name,description,price,currency,image_url,whatsapp,status) VALUES(?,?,?,?,?,?,?,?, 'pending')").bind(u.id,shop.id,b.name.trim().slice(0,120),String(b.description||"").slice(0,2000),Number(b.price),b.currency,String(b.image_url||"").slice(0,500),String(b.whatsapp||"").replace(/\D/g,"").slice(0,20)).run();return json({ok:true},201)}
-  if(p==="/api/seller/orders"&&m==="GET"){try{seller(u)}catch(e){return fail(e.message,403)}const r=await db.prepare("SELECT id,status,items_json FROM orders WHERE seller_id=? ORDER BY id DESC LIMIT 100").bind(u.id).all();return json({orders:r.results.map(o=>({id:o.id,status:o.status,items:JSON.parse(o.items_json).map(x=>x.name).join(", ")}))})}
-  const orderMatch=p.match(/^\/api\/seller\/orders\/(\d+)$/);if(orderMatch&&m==="PATCH"){try{seller(u)}catch(e){return fail(e.message,403)}const b=await readBody(req);if(!["new","confirmed","preparing","delivered","cancelled"].includes(b?.status))return fail("Statut invalide.");await db.prepare("UPDATE orders SET status=? WHERE id=? AND seller_id=?").bind(b.status,Number(orderMatch[1]),u.id).run();return json({ok:true})}
-  if(p==="/api/seller/subscription"&&m==="GET"){const r=await db.prepare("SELECT status FROM subscriptions WHERE seller_id=? ORDER BY id DESC LIMIT 1").bind(u.id).first();return json({status:r?.status||"inactive"})}
-  if(p==="/api/seller/subscription"&&m==="POST"){const b=await readBody(req);if(!["monthly","yearly"].includes(b?.plan)||!["M-Pesa","Orange Money","Airtel Money"].includes(b?.operator)||typeof b.reference!=="string"||!b.reference.trim())return fail("Informations de paiement invalides.");await db.prepare("INSERT INTO subscriptions(seller_id,plan,operator,reference) VALUES(?,?,?,?)").bind(u.id,b.plan,b.operator,b.reference.trim().slice(0,100)).run();return json({ok:true},201)}
-  if(p.startsWith("/api/admin/")){
-   try{admin(u)}catch(e){return fail(e.message,403)}
-   if(p==="/api/admin/dashboard"&&m==="GET"){const a=await db.prepare("SELECT COUNT(*) n FROM users WHERE role='seller'").first(),b=await db.prepare("SELECT COUNT(*) n FROM products").first(),c=await db.prepare("SELECT COUNT(*) n FROM orders").first(),d=await db.prepare("SELECT COUNT(*) n FROM subscriptions WHERE status='pending'").first();return json({vendeurs:a.n,produits:b.n,commandes:c.n,"paiements à vérifier":d.n})}
-   if(p==="/api/admin/sellers"&&m==="GET"){const r=await db.prepare("SELECT id,email,seller_status AS status FROM users WHERE role='seller' ORDER BY id DESC").all();return json({sellers:r.results})}
-   const sm=p.match(/^\/api\/admin\/sellers\/(\d+)$/);if(sm&&m==="PATCH"){const b=await readBody(req);if(!["approved","rejected","suspended"].includes(b?.status))return fail("Statut invalide.");await db.prepare("UPDATE users SET seller_status=? WHERE id=? AND role='seller'").bind(b.status,Number(sm[1])).run();await db.prepare("UPDATE shops SET status=? WHERE seller_id=?").bind(b.status==="approved"?"approved":"suspended",Number(sm[1])).run();return json({ok:true})}
-   if(p==="/api/admin/products"&&m==="GET"){const r=await db.prepare("SELECT p.id,p.name,p.status,u.email FROM products p JOIN users u ON u.id=p.seller_id ORDER BY p.id DESC LIMIT 200").all();return json({products:r.results})}
-   const pm=p.match(/^\/api\/admin\/products\/(\d+)$/);if(pm&&m==="PATCH"){const b=await readBody(req);if(!["approved","rejected","suspended"].includes(b?.status))return fail("Statut invalide.");await db.prepare("UPDATE products SET status=? WHERE id=?").bind(b.status,Number(pm[1])).run();return json({ok:true})}
-   if(p==="/api/admin/subscriptions"&&m==="GET"){const r=await db.prepare("SELECT s.id,s.plan,s.operator,s.reference,s.status,u.email FROM subscriptions s JOIN users u ON u.id=s.seller_id ORDER BY s.id DESC").all();return json({subscriptions:r.results})}
-   const sub=p.match(/^\/api\/admin\/subscriptions\/(\d+)$/);if(sub&&m==="PATCH"){const b=await readBody(req);if(!["approved","rejected"].includes(b?.status))return fail("Statut invalide.");await db.prepare("UPDATE subscriptions SET status=? WHERE id=?").bind(b.status,Number(sub[1])).run();return json({ok:true})}
-   if(p==="/api/admin/shops"&&m==="GET"){const r=await db.prepare("SELECT s.id,s.name,s.status,u.email FROM shops s JOIN users u ON u.id=s.seller_id ORDER BY s.id DESC").all();return json({shops:r.results})}
+const b64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+const part = s => JSON.parse(new TextDecoder().decode(b64u(s)));
+async function googleUser(credential, clientId) {
+  try {
+    const [h, p, sig] = String(credential).split("."), head = part(h);
+    if (head.alg !== "RS256") return null;
+    if (!jwks || Date.now() - jwksAt > 36e5 || !jwks.some(k => k.kid === head.kid)) {
+      jwks = (await (await fetch("https://www.googleapis.com/oauth2/v3/certs")).json()).keys; jwksAt = Date.now();
+    }
+    const jwk = jwks.find(k => k.kid === head.kid);
+    const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    if (!await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64u(sig), new TextEncoder().encode(h + "." + p))) return null;
+    const c = part(p);
+    const ok = c.aud === clientId && ["accounts.google.com", "https://accounts.google.com"].includes(c.iss) && c.exp * 1000 > Date.now() && c.email_verified;
+    return ok ? c : null;
+  } catch { return null; }
+}
+
+async function route(request, env, url) {
+  const path = url.pathname, method = request.method, now = Date.now();
+  const q = (sql, ...a) => env.DB.prepare(sql).bind(...a);
+  const all = async (sql, ...a) => (await q(sql, ...a).all()).results;
+  const settings = async () => Object.fromEntries((await all("SELECT key,value FROM v2_settings")).map(r => [r.key, r.value]));
+
+  if (path.startsWith("/img/")) {
+    const row = await q("SELECT data FROM v2_images WHERE key=?", path.slice(5)).first();
+    need(row, "Image introuvable.", 404);
+    return jpeg(row.data, "public, max-age=31536000, immutable");
   }
-  return fail("Route API inconnue.",404);
- }
- return env.ASSETS.fetch(req);
+  const origin = request.headers.get("Origin");
+  need(method === "GET" || !origin || origin === url.origin, "Origine refusée.", 403);
+  const b = (method === "POST" || method === "PATCH") ? (await request.json().catch(() => null)) || {} : {};
+
+  const session = token(request);
+  const user = session ? await q("SELECT u.id,u.name,u.email FROM v2_sessions s JOIN v2_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?", await sha(session), now).first() : null;
+  if (user) user.admin = user.email.toLowerCase() === String(env.ADMIN_EMAIL || "").trim().toLowerCase();
+
+  if (path === "/api/config") {
+    const s = await settings();
+    return json({ clientId: env.GOOGLE_CLIENT_ID || "", site_name: s.site_name || "Marché", rate: Number(s.rate) || 0, banner_text: s.banner_text || "", banner_image: s.banner_image || "" });
+  }
+  if (path === "/api/me") return json({ user: user && { name: user.name, email: user.email, admin: user.admin } });
+  if (path === "/api/catalog") return json({ products: await all("SELECT p.id,p.name,p.description,p.price,p.currency,p.image,p.available,p.seller_id,s.shop,s.city FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' AND s.paid_until>? ORDER BY p.id DESC LIMIT 200", now) });
+
+  if (path === "/api/auth/google" && method === "POST") {
+    need(env.GOOGLE_CLIENT_ID, "GOOGLE_CLIENT_ID n'est pas configuré.", 503);
+    const g = await googleUser(b.credential, env.GOOGLE_CLIENT_ID);
+    need(g, "Connexion Google refusée.", 401);
+    const u = await q("INSERT INTO v2_users(sub,email,name) VALUES(?,?,?) ON CONFLICT(sub) DO UPDATE SET email=excluded.email,name=excluded.name RETURNING id", g.sub, g.email, g.name || g.email).first();
+    const t = random(32);
+    await q("DELETE FROM v2_sessions WHERE user_id=? AND expires_at<?", u.id, now).run();
+    await q("INSERT INTO v2_sessions VALUES(?,?,?)", await sha(t), u.id, now + 30 * DAY).run();
+    return json({ ok: true }, 200, cookie(t, 2592000));
+  }
+  if (path === "/api/auth/logout" && method === "POST") {
+    if (session) await q("DELETE FROM v2_sessions WHERE token_hash=?", await sha(session)).run();
+    return json({ ok: true }, 200, cookie("", 0));
+  }
+
+  // Commande : ouverte à tous, avec ou sans compte
+  if (path === "/api/orders" && method === "POST") {
+    const items = Array.isArray(b.items) ? b.items.slice(0, 30) : [];
+    need(items.length, "Panier vide.");
+    const client = txt(b.name, 60) || user?.name;
+    need(client, "Indique ton nom.");
+    const tel = b.phone ? phone(b.phone) : "";
+    const ip = await sha(request.headers.get("CF-Connecting-IP") || "local");
+    const recent = await q("SELECT COUNT(*) n FROM v2_orders WHERE ip=? AND created_at>?", ip, now - 36e5).first();
+    need(recent.n < 30, "Trop de commandes en peu de temps. Réessaie plus tard.", 429);
+    const ids = items.map(i => Number(i?.id) || 0);
+    const rows = await all(`SELECT p.id,p.name,p.price,p.currency,p.seller_id,s.shop,s.whatsapp FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.id IN (${ids.map(() => "?")}) AND p.status='approved' AND p.available=1 AND s.status='verified' AND s.paid_until>?`, ...ids, now);
+    need(rows.length === ids.length, "Un produit n'est plus disponible. Actualise la page.", 409);
+    need(new Set(rows.map(r => r.seller_id)).size === 1, "Une commande par boutique.");
+    const total = { USD: 0, CDF: 0 };
+    const lines = items.map(i => {
+      const p = rows.find(r => r.id === Number(i.id)), qty = Math.min(99, Math.max(1, Math.floor(Number(i.qty) || 1)));
+      total[p.currency] += p.price * qty;
+      return { name: p.name, qty, price: p.price, currency: p.currency };
+    });
+    const ref = "CMD-" + random(3).toUpperCase(), shop = rows[0];
+    await q("INSERT INTO v2_orders(ref,seller_id,buyer_id,client,phone,items,usd,cdf,ip,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", ref, shop.seller_id, user?.id ?? null, client, tel, JSON.stringify(lines), total.USD, total.CDF, ip, now).run();
+    await q("INSERT INTO v2_customers(seller_id,name,phone) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM v2_customers WHERE seller_id=? AND name=? AND phone=?)", shop.seller_id, client, tel, shop.seller_id, client, tel).run();
+    const money = (n, c) => n + (c === "USD" ? " $" : " FC");
+    const message = [`Bonjour ${shop.shop}, je souhaite commander (réf. ${ref}) :`, ...lines.map(l => `- ${l.qty} × ${l.name} (${money(l.price, l.currency)} l'unité)`), "Total : " + Object.entries(total).filter(([, n]) => n).map(([c, n]) => money(Math.round(n * 100) / 100, c)).join(" + "), "Nom : " + client].join("\n");
+    return json({ ref, whatsapp: `https://wa.me/${shop.whatsapp}?text=${encodeURIComponent(message)}` });
+  }
+
+  need(path.startsWith("/api/"), "Introuvable.", 404);
+  need(user, "Connexion requise.", 401);
+  if (path === "/api/my-orders") return json({ orders: await all("SELECT o.ref,o.usd,o.cdf,o.status,o.created_at,s.shop FROM v2_orders o JOIN v2_sellers s ON s.user_id=o.seller_id WHERE o.buyer_id=? ORDER BY o.id DESC LIMIT 30", user.id) });
+
+  const image = async (data, max) => { const key = random(16); await q("INSERT INTO v2_images VALUES(?,?)", key, jpegData(data, max)).run(); return key; };
+  const dropImage = key => key ? q("DELETE FROM v2_images WHERE key=?", key).run() : null;
+  async function saveProduct(sellerId, old, status) {
+    const name = txt(b.name, 100), description = txt(b.description, 1000), price = amount(b.price), cur = currency(b.currency);
+    need(name, "Nom du produit requis.");
+    let img = old?.image || "";
+    if (b.image) { const next = await image(b.image, 400000); await dropImage(img); img = next; }
+    if (old) await q("UPDATE v2_products SET name=?,description=?,price=?,currency=?,image=?,status=?,note='' WHERE id=?", name, description, price, cur, img, status, old.id).run();
+    else await q("INSERT INTO v2_products(seller_id,name,description,price,currency,image,status) VALUES(?,?,?,?,?,?,?)", sellerId, name, description, price, cur, img, status).run();
+  }
+  async function deleteProduct(p) { await q("DELETE FROM v2_products WHERE id=?", p.id).run(); await dropImage(p.image); }
+
+  if (path === "/api/admin" || path.startsWith("/api/admin/")) {
+    need(user.admin, "Accès administrateur requis.", 403);
+    const adminShop = async s => {
+      need(s.shop_name && s.shop_whatsapp, "Dans Réglages, renseigne d'abord le nom et le WhatsApp de ta boutique.");
+      await q("INSERT INTO v2_sellers(user_id,shop,whatsapp,status,paid_until) VALUES(?,?,?,'verified',?) ON CONFLICT(user_id) DO UPDATE SET shop=excluded.shop,whatsapp=excluded.whatsapp,status='verified',paid_until=excluded.paid_until", user.id, s.shop_name, s.shop_whatsapp, FOREVER).run();
+    };
+    if (path === "/api/admin" && method === "GET") return json({
+      sellers: await all("SELECT s.*,u.email,u.name,EXISTS(SELECT 1 FROM v2_ids i WHERE i.user_id=s.user_id) has_id FROM v2_sellers s JOIN v2_users u ON u.id=s.user_id ORDER BY s.user_id DESC"),
+      payments: await all("SELECT p.*,s.shop FROM v2_payments p JOIN v2_sellers s ON s.user_id=p.user_id WHERE p.status='pending' ORDER BY p.id"),
+      products: await all("SELECT p.*,s.shop FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id ORDER BY p.id DESC LIMIT 500"),
+      settings: await settings(),
+      stats: await q("SELECT (SELECT COUNT(*) FROM v2_users) users,(SELECT COUNT(*) FROM v2_orders) orders").first()
+    });
+    const doc = path.match(/^\/api\/admin\/id\/(\d+)$/);
+    if (doc) {
+      const row = await q("SELECT data FROM v2_ids WHERE user_id=?", +doc[1]).first();
+      need(row, "Pièce introuvable.", 404);
+      return jpeg(row.data, "no-store");
+    }
+    need(method === "POST", "Route introuvable.", 404);
+    const months = () => { const m = Math.floor(Number(b.months)); need(m >= 1 && m <= 24, "Nombre de mois : 1 à 24."); return m; };
+    const extend = (id, m) => q("UPDATE v2_sellers SET paid_until=MAX(paid_until,?)+? WHERE user_id=? AND status='verified' AND paid_until<?", now, m * 30 * DAY, id, FOREVER).run();
+
+    if (path === "/api/admin/seller") {
+      const id = +b.user_id, s = await q("SELECT status,paid_until FROM v2_sellers WHERE user_id=?", id).first();
+      need(s, "Vendeur introuvable.", 404);
+      need(id !== user.id, "Impossible sur ta propre boutique.");
+      const rules = { approve: ["pending", "verified"], reject: ["pending", "rejected"], suspend: ["verified", "suspended"], restore: ["suspended", "verified"] };
+      if (b.action === "extend") { need(s.status === "verified", "Vendeur non vérifié."); await extend(id, months()); }
+      else {
+        const rule = rules[b.action];
+        need(rule && s.status === rule[0], "Action impossible dans cet état.", 409);
+        await q("UPDATE v2_sellers SET status=?,note=? WHERE user_id=?", rule[1], txt(b.note, 300), id).run();
+        if (rule[0] === "pending") await q("DELETE FROM v2_ids WHERE user_id=?", id).run(); // pièce effacée après décision
+      }
+      return json({ ok: true });
+    }
+    if (path === "/api/admin/payment") {
+      const p = await q("SELECT user_id FROM v2_payments WHERE id=? AND status='pending'", +b.id).first();
+      need(p, "Paiement déjà traité ou introuvable.", 409);
+      const approve = b.action === "approve", m = approve ? months() : 0;
+      const r = await q("UPDATE v2_payments SET status=?,months=? WHERE id=? AND status='pending'", approve ? "approved" : "rejected", m, +b.id).run();
+      if (approve && r.meta.changes) await extend(p.user_id, m);
+      return json({ ok: true });
+    }
+    if (path === "/api/admin/review") {
+      const p = await q("SELECT id,image FROM v2_products WHERE id=?", +b.id).first();
+      need(p, "Produit introuvable.", 404);
+      if (b.action === "delete") await deleteProduct(p);
+      else {
+        need(b.action === "approve" || b.action === "reject", "Action invalide.");
+        await q("UPDATE v2_products SET status=?,note=? WHERE id=?", b.action === "approve" ? "approved" : "rejected", txt(b.note, 300), p.id).run();
+      }
+      return json({ ok: true });
+    }
+    if (path === "/api/admin/product") {
+      let old = null;
+      if (b.id) { old = await q("SELECT * FROM v2_products WHERE id=?", +b.id).first(); need(old, "Produit introuvable.", 404); }
+      else await adminShop(await settings());
+      await saveProduct(user.id, old, old ? old.status : "approved");
+      return json({ ok: true });
+    }
+    if (path === "/api/admin/settings") {
+      const old = await settings(), next = {};
+      for (const [k, max] of [["site_name", 40], ["payment_info", 600], ["banner_text", 200], ["shop_name", 60]]) if (k in b) next[k] = txt(b[k], max);
+      if ("rate" in b) next.rate = b.rate === "" ? "" : String(amount(b.rate));
+      if (b.shop_whatsapp) next.shop_whatsapp = phone(b.shop_whatsapp);
+      if (b.banner) { next.banner_image = await image(b.banner, 400000); await dropImage(old.banner_image); }
+      if (b.remove_banner) { next.banner_image = ""; await dropImage(old.banner_image); }
+      for (const [k, v] of Object.entries(next)) await q("INSERT INTO v2_settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v).run();
+      const s = { ...old, ...next };
+      if (s.shop_name && s.shop_whatsapp) await adminShop(s);
+      return json({ ok: true });
+    }
+    throw new Bad("Route introuvable.", 404);
+  }
+
+  // Espace vendeur
+  const seller = await q("SELECT * FROM v2_sellers WHERE user_id=?", user.id).first();
+  const me = user.id;
+  if (path === "/api/seller" && method === "GET") {
+    if (!seller) return json({ seller: null });
+    return json({
+      seller, payment_info: (await settings()).payment_info || "",
+      payments: await all("SELECT * FROM v2_payments WHERE user_id=? ORDER BY id DESC LIMIT 10", me),
+      products: await all("SELECT * FROM v2_products WHERE seller_id=? ORDER BY id DESC", me),
+      orders: await all("SELECT id,ref,client,phone,items,usd,cdf,status,created_at FROM v2_orders WHERE seller_id=? ORDER BY id DESC LIMIT 500", me),
+      customers: await all("SELECT id,name,phone FROM v2_customers WHERE seller_id=? ORDER BY name", me),
+      reminders: await all("SELECT * FROM v2_reminders WHERE seller_id=? ORDER BY done,due", me)
+    });
+  }
+  const profile = () => { const shop = txt(b.shop, 60); need(shop, "Nom de boutique requis."); return [shop, phone(b.whatsapp), txt(b.city, 60)]; };
+  if (path === "/api/seller/apply" && method === "POST") {
+    need(!seller || ["pending", "rejected"].includes(seller.status), "Demande déjà traitée.", 409);
+    const p = profile(), doc = jpegData(b.id_image, 700000);
+    await q("INSERT INTO v2_sellers(user_id,shop,whatsapp,city) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET shop=excluded.shop,whatsapp=excluded.whatsapp,city=excluded.city,status='pending',note=''", me, ...p).run();
+    await q("INSERT INTO v2_ids VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data", me, doc).run();
+    return json({ ok: true });
+  }
+  need(seller?.status === "verified", "Compte vendeur non vérifié.", 403);
+  const active = seller.paid_until > now;
+  if (path === "/api/seller/profile" && method === "POST") {
+    await q("UPDATE v2_sellers SET shop=?,whatsapp=?,city=? WHERE user_id=?", ...profile(), me).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/seller/payment" && method === "POST") {
+    const reference = txt(b.reference, 80);
+    need(reference.length >= 4, "Indique la référence de la transaction.");
+    need(!await q("SELECT 1 x FROM v2_payments WHERE user_id=? AND status='pending'", me).first(), "Un paiement est déjà en attente.", 409);
+    await q("INSERT INTO v2_payments(user_id,operator,reference,created_at) VALUES(?,?,?,?)", me, txt(b.operator, 30), reference, now).run();
+    return json({ ok: true });
+  }
+  const m = path.match(/^\/api\/seller\/(products|orders|customers|reminders)(?:\/(\d+))?$/);
+  need(m, "Route introuvable.", 404);
+  const [, kind, rawId] = m, id = Number(rawId || b.id || 0);
+  const own = id ? await q(`SELECT * FROM v2_${kind} WHERE id=? AND seller_id=?`, id, me).first() : null;
+  need(!id || own, "Élément introuvable.", 404);
+
+  if (method === "DELETE") {
+    need(own && kind !== "orders", "Action impossible.");
+    if (kind === "products") await deleteProduct(own);
+    else await q(`DELETE FROM v2_${kind} WHERE id=?`, id).run();
+  } else if (kind === "products" && method === "PATCH") {
+    need(own, "Élément introuvable.", 404);
+    await q("UPDATE v2_products SET available=? WHERE id=?", b.available ? 1 : 0, id).run();
+  } else if (kind === "products" && method === "POST") {
+    need(active, "Abonnement inactif : paie ton abonnement pour publier.", 403);
+    if (!own) need((await q("SELECT COUNT(*) n FROM v2_products WHERE seller_id=?", me).first()).n < 100, "Limite de 100 produits atteinte.");
+    await saveProduct(me, own, user.admin ? "approved" : "pending");
+  } else if (kind === "orders" && method === "PATCH") {
+    need(own && ["new", "contacted", "paid", "done", "cancelled"].includes(b.status), "Statut invalide.");
+    await q("UPDATE v2_orders SET status=? WHERE id=?", b.status, id).run();
+  } else if (kind === "orders" && method === "POST") {
+    const client = txt(b.client, 60), label = txt(b.label, 100) || "Vente", price = amount(b.amount), cur = currency(b.currency);
+    need(client, "Nom du client requis.");
+    await q("INSERT INTO v2_orders(ref,seller_id,client,items,usd,cdf,status,created_at) VALUES(?,?,?,?,?,?,?,?)", "MAN-" + random(3).toUpperCase(), me, client, JSON.stringify([{ name: label, qty: 1, price, currency: cur }]), cur === "USD" ? price : 0, cur === "CDF" ? price : 0, b.paid ? "paid" : "new", now).run();
+  } else if (kind === "customers" && method === "POST") {
+    const name = txt(b.name, 60); need(name, "Nom requis.");
+    await q("INSERT INTO v2_customers(seller_id,name,phone) VALUES(?,?,?)", me, name, txt(b.phone, 20)).run();
+  } else if (kind === "reminders" && method === "POST") {
+    const client = txt(b.client, 60), due = txt(b.due, 10);
+    need(client && /^\d{4}-\d\d-\d\d$/.test(due), "Client et date requis.");
+    await q("INSERT INTO v2_reminders(seller_id,client,note,due) VALUES(?,?,?,?)", me, client, txt(b.note, 300), due).run();
+  } else if (kind === "reminders" && method === "PATCH") {
+    need(own, "Élément introuvable.", 404);
+    await q("UPDATE v2_reminders SET done=1 WHERE id=?", id).run();
+  } else throw new Bad("Action impossible.", 405);
+  return json({ ok: true });
 }
+
 export default {
- async fetch(request,env,ctx){
-  if(!env.DB)return fail("La base D1 n'est pas liée sous le nom DB.",500);
-  try{await init(env.DB);return await handle(request,env)}catch(e){return fail("Erreur serveur : "+(e?.message||"inconnue"),500)}
- }
+  async fetch(request, env) {
+    const url = new URL(request.url), path = url.pathname;
+    // Page admin servie uniquement à l'adresse secrète (ADMIN_PATH)
+    if (path === "/" + (env.ADMIN_PATH || "admin")) return env.ASSETS.fetch(new Request(new URL("/admin", url)));
+    if (path === "/admin" || path === "/admin.html") return new Response("Page introuvable", { status: 404 });
+    if (!path.startsWith("/api/") && !path.startsWith("/img/")) return env.ASSETS.fetch(request);
+    try {
+      need(env.DB, "Base D1 non liée (nom de liaison : DB).", 503);
+      await init(env.DB);
+      return await route(request, env, url);
+    } catch (e) {
+      if (e instanceof Bad) return json({ error: e.message }, e.status);
+      console.log(e.stack);
+      return json({ error: "Erreur serveur : " + e.message }, 500);
+    }
+  }
 };

@@ -1,91 +1,81 @@
 <!doctype html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#101827">
-<title>Marketplace</title>
-<style>
-:root{--bg:#f4f6fa;--ink:#172033;--muted:#687386;--line:#e4e8ef;--blue:#2457d6;--navy:#101827;--white:#fff;--green:#16845b;--red:#bd3445}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;border-radius:10px;padding:10px 14px;background:var(--blue);color:white;font-weight:650}button.secondary{background:#e9eefb;color:#2148a8}button.danger{background:#a82d3c}button:disabled{opacity:.5;cursor:not-allowed}input,select,textarea{width:100%;padding:11px 12px;border:1px solid #d8deea;border-radius:9px;background:white;color:var(--ink)}label{display:block;font-size:13px;font-weight:650;margin:10px 0 5px}.wrap{max-width:1180px;margin:auto;padding:18px}.top{background:var(--navy);color:white}.topin{max-width:1180px;margin:auto;padding:14px 18px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.brand{font-size:20px;font-weight:800;letter-spacing:.2px}.nav{display:flex;gap:8px;flex-wrap:wrap}.nav button{background:#26344b}.nav button.active{background:white;color:#14213a}.hero{padding:30px 0 20px}.hero h1{font-size:clamp(27px,5vw,42px);line-height:1.12;margin:0 0 10px}.muted{color:var(--muted)}.toolbar{display:grid;grid-template-columns:1fr 190px;gap:10px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}.card,.panel{background:white;border:1px solid var(--line);border-radius:14px;overflow:hidden}.card img{width:100%;height:175px;object-fit:cover;background:#e9edf4}.cardbody{padding:12px}.card h3{font-size:16px;margin:0 0 4px}.price{font-weight:800;font-size:18px}.small{font-size:12px;color:var(--muted)}.panel{padding:18px;margin:14px 0}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.hidden{display:none!important}.notice{padding:12px;border-radius:10px;background:#eef3ff;color:#23438c;margin:12px 0}.error{background:#fff0f0;color:#a12636}.success{background:#e9f8f1;color:#126444}.tabs{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}.tabs button{background:#e9edf5;color:#33415b}.tabs button.active{background:var(--navy);color:white}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:620px}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;color:var(--muted)}.formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.actions{display:flex;gap:7px;flex-wrap:wrap}.tag{display:inline-block;border-radius:20px;background:#edf0f5;padding:3px 8px;font-size:12px}.tag.green{background:#e5f6ed;color:#14643f}.tag.orange{background:#fff2dc;color:#87500a}.tag.red{background:#ffebed;color:#a12a38}.empty{padding:28px;text-align:center;color:var(--muted)}.footer{padding:35px 18px;color:var(--muted);text-align:center}.right{margin-left:auto}@media(max-width:600px){.wrap{padding:13px}.toolbar{grid-template-columns:1fr}.topin{align-items:flex-start}.nav{width:100%}.nav button{flex:1}}
-</style>
-</head>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Boutiques</title><link rel="stylesheet" href="/style.css"></head>
 <body>
-<header class="top"><div class="topin"><div class="brand" id="brand">Marketplace</div><nav class="nav">
-<button id="navShop" class="active" onclick="showPage('shop')">Acheter</button>
-<button id="navSeller" onclick="showPage('seller')">Vendeur</button>
-<button id="navAdmin" onclick="showPage('admin')">Administration</button>
-<button id="navAuth" onclick="showPage('auth')">Connexion</button>
-</nav></div></header>
-<main class="wrap">
-<section id="page-shop">
-<div class="hero"><div class="small">PLUSIEURS BOUTIQUES · UN SEUL ESPACE</div><h1>Trouvez ce que vous cherchez.</h1><div class="muted">Découvrez les produits des vendeurs et contactez-les directement pour commander.</div></div>
-<div class="toolbar"><input id="search" placeholder="Rechercher un produit ou une boutique…" oninput="loadProducts()"><select id="currency" onchange="loadProducts()"><option value="">Toutes les devises</option><option value="CDF">FC</option><option value="USD">USD</option></select></div>
-<div id="shopNotice"></div><div id="products" class="grid"></div>
-<div class="panel"><div class="row between"><h2>Panier</h2><button class="secondary" onclick="clearCart()">Vider</button></div><div id="cart"></div><button onclick="checkout()">Commander sur WhatsApp</button></div>
-</section>
-
-<section id="page-auth" class="hidden">
-<h1>Connexion vendeur / administrateur</h1><div class="panel" style="max-width:520px">
-<div id="authMessage"></div><label>E-mail</label><input id="authEmail" type="email" autocomplete="username">
-<label>Mot de passe</label><input id="authPassword" type="password" autocomplete="current-password">
-<div class="row" style="margin-top:14px"><button onclick="login()">Se connecter</button><button class="secondary" onclick="registerSeller()">Créer un compte vendeur</button></div>
-<p class="small">L'inscription crée une demande vendeur. Le compte vendeur doit être approuvé par l'administrateur avant de pouvoir publier.</p>
-</div></section>
-
-<section id="page-seller" class="hidden">
-<div class="row between"><div><h1>Espace vendeur</h1><div class="muted" id="sellerIdentity">Connectez-vous pour accéder à votre espace.</div></div><button class="secondary" onclick="logout()">Déconnexion</button></div>
-<div id="sellerGate" class="panel">Connectez-vous avec votre compte vendeur.</div>
-<div id="sellerArea" class="hidden">
-<div class="tabs"><button class="active" onclick="sellerTab('overview',this)">Vue d'ensemble</button><button onclick="sellerTab('products',this)">Produits</button><button onclick="sellerTab('orders',this)">Commandes</button><button onclick="sellerTab('subscription',this)">Abonnement</button></div>
-<div id="sellerContent"></div></div>
-</section>
-
-<section id="page-admin" class="hidden">
-<div class="row between"><div><h1>Administration</h1><div class="muted">Espace réservé à l'administrateur.</div></div><button class="secondary" onclick="logout()">Déconnexion</button></div>
-<div id="adminGate" class="panel">
-<h2>Initialisation du premier administrateur</h2><div class="small">À utiliser une seule fois. La clé ADMIN_SETUP_KEY doit être configurée dans les secrets Cloudflare.</div>
-<label>Clé d'initialisation</label><input id="setupKey" type="password">
-<label>Adresse e-mail</label><input id="setupEmail" type="email">
-<label>Mot de passe (12 caractères minimum)</label><input id="setupPassword" type="password">
-<button style="margin-top:12px" onclick="setupAdmin()">Créer l'administrateur</button>
-<hr style="border:0;border-top:1px solid var(--line);margin:20px 0">
-<p>Si le compte administrateur existe déjà, connectez-vous depuis l'onglet Connexion.</p><button class="secondary" onclick="showPage('auth')">Aller à la connexion</button>
-</div>
-<div id="adminArea" class="hidden">
-<div class="tabs"><button class="active" onclick="adminTab('overview',this)">Vue d'ensemble</button><button onclick="adminTab('sellers',this)">Vendeurs</button><button onclick="adminTab('products',this)">Produits</button><button onclick="adminTab('subscriptions',this)">Abonnements</button><button onclick="adminTab('shops',this)">Boutiques</button></div>
-<div id="adminContent"></div></div>
-</section>
+<header><a class="brand" id="brand" href="/">…</a><div id="auth"></div></header>
+<nav class="bar"><a href="/vendeur">Vendre ici</a><button id="openCart">🛒 Panier (<span id="count">0</span>)</button></nav>
+<main>
+  <div id="banner"></div>
+  <div class="row"><input id="search" placeholder="Rechercher un produit…"><select id="shop"></select></div>
+  <div id="grid" class="grid"><p>Chargement…</p></div>
+  <section id="mine"></section>
 </main>
-<div class="footer">Marketplace · Les paiements des commandes se font directement entre acheteurs et vendeurs.</div>
+<dialog id="cart"></dialog>
+<script src="/app.js"></script>
 <script>
-const API='/api';
-let me=null, cart=[];
-const $=id=>document.getElementById(id);
-async function api(path,opts={}){const r=await fetch(API+path,{credentials:'same-origin',...opts,headers:{...(opts.body?{'Content-Type':'application/json'}:{}),...(opts.headers||{})}});let d={};try{d=await r.json()}catch{}if(!r.ok)throw Error(d.error||'Erreur serveur');return d}
-function msg(id,text,kind='notice'){ $(id).innerHTML=text?`<div class="${kind} notice">${esc(text)}</div>`:''}
-function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function showPage(p){['shop','auth','seller','admin'].forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));['Shop','Seller','Admin','Auth'].forEach(x=>$('nav'+x).classList.toggle('active',x.toLowerCase()===p));if(p==='shop')loadProducts();if(p==='seller')loadSeller();if(p==='admin')loadAdmin()}
-function money(v,c){return (c==='USD'?'$':'FC ')+Number(v||0).toLocaleString('fr-FR')}
-async function loadProducts(){try{const q=encodeURIComponent($('search').value||''),c=encodeURIComponent($('currency').value||'');const d=await api(`/products?q=${q}&currency=${c}`);$('products').innerHTML=d.products.length?d.products.map(p=>`<article class="card"><img src="${esc(p.image_url||'https://placehold.co/600x400?text=Produit')}" alt=""><div class="cardbody"><h3>${esc(p.name)}</h3><div class="small">${esc(p.shop_name||'Boutique')}</div><div class="price">${money(p.price,p.currency)}</div><div class="small">${esc(p.description||'')}</div><button style="margin-top:10px" onclick="addCart(${p.id},'${esc(p.name).replace(/'/g,"\\'")}',${Number(p.price)},'${p.currency}','${esc(p.shop_name).replace(/'/g,"\\'")}','${esc(p.whatsapp||'')}')">Ajouter au panier</button></div></article>`).join(''):'<div class="empty">Aucun produit publié pour le moment.</div>';renderCart()}catch(e){msg('shopNotice',e.message,'error')}}
-function addCart(id,name,price,currency,shop,whatsapp){cart.push({id,name,price,currency,shop,whatsapp});renderCart()}
-function renderCart(){$('cart').innerHTML=cart.length?cart.map((x,i)=>`<div class="row between"><span>${esc(x.name)} · ${money(x.price,x.currency)}</span><button class="danger" onclick="cart.splice(${i},1);renderCart()">×</button></div>`).join(''):'<div class="small">Votre panier est vide.</div>'}
-function clearCart(){cart=[];renderCart()}
-async function checkout(){if(!cart.length)return alert('Le panier est vide.');const groups={};cart.forEach(x=>(groups[x.whatsapp||''].push?groups[x.whatsapp||''].push(x):(groups[x.whatsapp||'']=[x])));for(const [phone,items] of Object.entries(groups)){if(!phone){alert('Un vendeur ne possède pas de numéro WhatsApp public.');continue}const lines=items.map(x=>`- ${x.name}: ${money(x.price,x.currency)}`).join('%0A');const text=encodeURIComponent('Bonjour, je souhaite commander :\n'+items.map(x=>`- ${x.name}: ${money(x.price,x.currency)}`).join('\n'));window.open('https://wa.me/'+phone.replace(/\D/g,'')+'?text='+text,'_blank')}try{await api('/orders',{method:'POST',body:JSON.stringify({items:cart.map(x=>x.id)})})}catch(e){console.warn(e)}}
-async function login(){try{const d=await api('/auth/login',{method:'POST',body:JSON.stringify({email:$('authEmail').value,password:$('authPassword').value})});me=d.user;msg('authMessage','Connexion réussie.','success');showPage(me.role==='admin'?'admin':'seller')}catch(e){msg('authMessage',e.message,'error')}}
-async function registerSeller(){try{await api('/auth/register',{method:'POST',body:JSON.stringify({email:$('authEmail').value,password:$('authPassword').value})});msg('authMessage','Demande créée. Attendez la validation de l’administrateur.','success')}catch(e){msg('authMessage',e.message,'error')}}
-async function logout(){try{await api('/auth/logout',{method:'POST'})}catch{}me=null;showPage('shop')}
-async function setupAdmin(){try{const d=await api('/admin/setup',{method:'POST',body:JSON.stringify({key:$('setupKey').value,email:$('setupEmail').value,password:$('setupPassword').value})});me=d.user;showPage('admin')}catch(e){alert(e.message)}}
-async function loadSeller(){try{if(!me)me=(await api('/auth/me')).user;if(!me||me.role!=='seller')throw Error('Connectez-vous avec un compte vendeur.');$('sellerIdentity').textContent=me.email;$('sellerGate').classList.add('hidden');$('sellerArea').classList.remove('hidden');sellerTab('overview')}catch(e){$('sellerGate').textContent=e.message;$('sellerGate').classList.remove('hidden');$('sellerArea').classList.add('hidden')}}
-async function sellerTab(tab,btn){document.querySelectorAll('#page-seller .tabs button').forEach(b=>b.classList.remove('active'));if(btn)btn.classList.add('active');const el=$('sellerContent');try{if(tab==='overview'){const d=await api('/seller/dashboard');el.innerHTML=`<div class="cols"><div class="panel"><div class="small">Produits</div><h2>${d.products}</h2></div><div class="panel"><div class="small">Commandes</div><h2>${d.orders}</h2></div><div class="panel"><div class="small">Statut</div><h2>${esc(d.status)}</h2></div></div>`}if(tab==='products'){const d=await api('/seller/products');el.innerHTML=`<div class="panel"><h2>Ajouter un produit</h2><div class="formgrid"><div><label>Nom</label><input id="pName"></div><div><label>Prix</label><input id="pPrice" type="number" min="0"></div><div><label>Devise</label><select id="pCurrency"><option value="CDF">FC</option><option value="USD">USD</option></select></div><div><label>Image (URL)</label><input id="pImage" type="url"></div><div><label>WhatsApp vendeur (indicatif pays + numéro)</label><input id="pWhatsapp"></div></div><label>Description</label><textarea id="pDesc"></textarea><button onclick="createProduct()">Soumettre à validation</button></div><div class="tablewrap"><table><tr><th>Produit</th><th>Prix</th><th>État</th></tr>${d.products.map(p=>`<tr><td>${esc(p.name)}</td><td>${money(p.price,p.currency)}</td><td>${esc(p.status)}</td></tr>`).join('')}</table></div>`}if(tab==='orders'){const d=await api('/seller/orders');el.innerHTML=`<div class="tablewrap"><table><tr><th>Commande</th><th>Articles</th><th>État</th><th>Action</th></tr>${d.orders.map(o=>`<tr><td>#${o.id}</td><td>${esc(o.items)}</td><td>${esc(o.status)}</td><td><select id="os${o.id}"><option>new</option><option>confirmed</option><option>preparing</option><option>delivered</option><option>cancelled</option></select><button onclick="updateOrder(${o.id})">Modifier</button></td></tr>`).join('')}</table></div>`}if(tab==='subscription'){const d=await api('/seller/subscription');el.innerHTML=`<div class="panel"><h2>Abonnement</h2><p>Statut : <b>${esc(d.status)}</b></p><label>Plan demandé</label><select id="plan"><option value="monthly">Mensuel</option><option value="yearly">Annuel</option></select><label>Opérateur Mobile Money</label><select id="operator"><option>M-Pesa</option><option>Orange Money</option><option>Airtel Money</option></select><label>Référence de paiement</label><input id="paymentRef"><button onclick="requestSubscription()">Soumettre le paiement</button></div>`}}catch(e){el.innerHTML=`<div class="notice error">${esc(e.message)}</div>`}}
-async function createProduct(){try{await api('/seller/products',{method:'POST',body:JSON.stringify({name:$('pName').value,price:Number($('pPrice').value),currency:$('pCurrency').value,image_url:$('pImage').value,whatsapp:$('pWhatsapp').value,description:$('pDesc').value})});sellerTab('products')}catch(e){alert(e.message)}}
-async function updateOrder(id){try{await api('/seller/orders/'+id,{method:'PATCH',body:JSON.stringify({status:$('os'+id).value})});sellerTab('orders')}catch(e){alert(e.message)}}
-async function requestSubscription(){try{await api('/seller/subscription',{method:'POST',body:JSON.stringify({plan:$('plan').value,operator:$('operator').value,reference:$('paymentRef').value})});alert('Demande envoyée à l’administrateur.')}catch(e){alert(e.message)}}
-async function loadAdmin(){try{if(!me)me=(await api('/auth/me')).user;if(!me||me.role!=='admin')throw Error('Accès administrateur requis.');$('adminGate').classList.add('hidden');$('adminArea').classList.remove('hidden');adminTab('overview')}catch(e){$('adminGate').classList.remove('hidden');$('adminArea').classList.add('hidden')}}
-async function adminTab(tab,btn){document.querySelectorAll('#page-admin .tabs button').forEach(b=>b.classList.remove('active'));if(btn)btn.classList.add('active');const el=$('adminContent');try{if(tab==='overview'){const d=await api('/admin/dashboard');el.innerHTML=`<div class="cols">${Object.entries(d).map(([k,v])=>`<div class="panel"><div class="small">${esc(k)}</div><h2>${v}</h2></div>`).join('')}</div>`}if(tab==='sellers'){const d=await api('/admin/sellers');el.innerHTML=`<div class="tablewrap"><table><tr><th>E-mail</th><th>Statut</th><th>Action</th></tr>${d.sellers.map(s=>`<tr><td>${esc(s.email)}</td><td>${esc(s.status)}</td><td><button onclick="sellerDecision(${s.id},'approved')">Accepter</button> <button class="danger" onclick="sellerDecision(${s.id},'rejected')">Refuser</button></td></tr>`).join('')}</table></div>`}if(tab==='products'){const d=await api('/admin/products');el.innerHTML=`<div class="tablewrap"><table><tr><th>Produit</th><th>Vendeur</th><th>État</th><th>Action</th></tr>${d.products.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.email)}</td><td>${esc(p.status)}</td><td><button onclick="productDecision(${p.id},'approved')">Publier</button> <button class="danger" onclick="productDecision(${p.id},'rejected')">Refuser</button></td></tr>`).join('')}</table></div>`}if(tab==='subscriptions'){const d=await api('/admin/subscriptions');el.innerHTML=`<div class="tablewrap"><table><tr><th>Vendeur</th><th>Plan</th><th>Paiement</th><th>Action</th></tr>${d.subscriptions.map(s=>`<tr><td>${esc(s.email)}</td><td>${esc(s.plan)}</td><td>${esc(s.operator)} · ${esc(s.reference)}</td><td><button onclick="subscriptionDecision(${s.id},'approved')">Confirmer</button> <button class="danger" onclick="subscriptionDecision(${s.id},'rejected')">Refuser</button></td></tr>`).join('')}</table></div>`}if(tab==='shops'){const d=await api('/admin/shops');el.innerHTML=`<div class="tablewrap"><table><tr><th>Boutique</th><th>Vendeur</th><th>État</th></tr>${d.shops.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.email)}</td><td>${esc(s.status)}</td></tr>`).join('')}</table></div>`}}catch(e){el.innerHTML=`<div class="notice error">${esc(e.message)}</div>`}}
-async function sellerDecision(id,status){await api('/admin/sellers/'+id,{method:'PATCH',body:JSON.stringify({status})});adminTab('sellers')}
-async function productDecision(id,status){await api('/admin/products/'+id,{method:'PATCH',body:JSON.stringify({status})});adminTab('products')}
-async function subscriptionDecision(id,status){await api('/admin/subscriptions/'+id,{method:'PATCH',body:JSON.stringify({status})});adminTab('subscriptions')}
-(async()=>{try{const d=await api('/auth/me');me=d.user}catch{}loadProducts()})();
+let products = [], rate = 0, me = null, cart = {};
+try { cart = JSON.parse(localStorage.getItem("cart")) || {}; } catch {}
+const persist = () => { try { localStorage.setItem("cart", JSON.stringify(cart)); } catch {} $("#count").textContent = Object.values(cart).reduce((a, b) => a + b, 0); };
+const alt = p => rate ? `<small>≈ ${p.currency === "USD" ? money(p.price * rate, "CDF") : money(p.price / rate, "USD")}</small>` : "";
+
+function grid() {
+  const q = $("#search").value.toLowerCase(), shop = $("#shop").value;
+  const list = products.filter(p => (p.name + " " + p.description).toLowerCase().includes(q) && (!shop || p.seller_id == shop));
+  $("#grid").innerHTML = list.map(p => `<article class="card">
+    ${p.image ? `<img loading="lazy" src="/img/${esc(p.image)}" alt="">` : ""}
+    <h3>${esc(p.name)}</h3><div class="price">${money(p.price, p.currency)}</div>${alt(p)}
+    <small>✅ ${esc(p.shop)}${p.city ? " · " + esc(p.city) : ""}</small><small>${esc(p.description)}</small>
+    <button data-add="${p.id}" ${p.available ? "" : "disabled"}>${p.available ? "Ajouter" : "Épuisé"}</button></article>`).join("") || "<p class='muted'>Aucun produit pour le moment.</p>";
+}
+
+function showCart() {
+  const lines = products.filter(p => cart[p.id] && p.available), shops = [...new Set(lines.map(p => p.seller_id))];
+  $("#cart").innerHTML = `<div class="row" style="justify-content:space-between"><h2>Mon panier</h2><button class="sec" data-close>Fermer</button></div>` +
+    (lines.length ? `<label>Ton nom</label><input id="cname" value="${esc(me?.name || "")}"><label>Ton numéro (facultatif)</label><input id="cphone" type="tel">` : "<p class='muted'>Le panier est vide.</p>") +
+    shops.map(id => {
+      const mine = lines.filter(p => p.seller_id === id);
+      const total = c => mine.filter(p => p.currency === c).reduce((a, p) => a + p.price * cart[p.id], 0);
+      return `<div class="card"><h3>${esc(mine[0].shop)}</h3>${mine.map(p => `<div class="row" style="justify-content:space-between"><span>${cart[p.id]} × ${esc(p.name)}</span><span><button class="sec" data-qty="${p.id}" data-d="-1">−</button> <button class="sec" data-qty="${p.id}" data-d="1">+</button></span></div>`).join("")}
+      <p class="price">${sums(total("USD"), total("CDF"))}</p><button data-order="${id}">Commander sur WhatsApp</button></div>`;
+    }).join("");
+  if (!$("#cart").open) $("#cart").showModal();
+}
+
+async function order(shop, button) {
+  const name = $("#cname").value.trim(), phone = $("#cphone").value.trim();
+  if (!name) return toast("Indique ton nom.", true);
+  const items = products.filter(p => p.seller_id === shop && cart[p.id] && p.available).map(p => ({ id: p.id, qty: cart[p.id] }));
+  button.disabled = true;
+  try {
+    const r = await api("orders", "POST", { items, name, phone });
+    items.forEach(i => delete cart[i.id]); persist();
+    $("#cart").innerHTML = `<h2>Commande ${esc(r.ref)}</h2><p>Envoie le message au vendeur pour confirmer.</p><p><a class="btn" href="${esc(r.whatsapp)}">Ouvrir WhatsApp</a></p><button class="sec" data-close>Fermer</button>`;
+    location.href = r.whatsapp;
+  } finally { button.disabled = false; }
+}
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.add) { cart[b.dataset.add] = Math.min(99, (cart[b.dataset.add] || 0) + 1); persist(); toast("Ajouté au panier"); }
+  if (b.id === "openCart") showCart();
+  if ("close" in b.dataset) $("#cart").close();
+  if (b.dataset.qty) { const k = b.dataset.qty; cart[k] = Math.min(99, cart[k] + Number(b.dataset.d)); if (cart[k] < 1) delete cart[k]; persist(); showCart(); }
+  if (b.dataset.order) run(() => order(Number(b.dataset.order), b));
+});
+$("#search").oninput = grid; $("#shop").onchange = grid;
+
+run(async () => {
+  const { config, user } = await start();
+  me = user; rate = config.rate; document.title = config.site_name;
+  $("#banner").innerHTML = (config.banner_image ? `<img class="banner" src="/img/${esc(config.banner_image)}" alt="">` : "") + (config.banner_text ? `<h2>${esc(config.banner_text)}</h2>` : "");
+  products = (await api("catalog")).products;
+  Object.keys(cart).forEach(k => { if (!products.some(p => p.id == k)) delete cart[k]; });
+  $("#shop").innerHTML = "<option value=''>Toutes les boutiques</option>" + [...new Map(products.map(p => [p.seller_id, p.shop]))].map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join("");
+  persist(); grid();
+  if (user) {
+    const { orders } = await api("my-orders");
+    if (orders.length) $("#mine").innerHTML = "<h2>Mes commandes</h2>" + orders.map(o => `<div class="card"><b>${esc(o.ref)}</b> · ${esc(o.shop)} · ${day(o.created_at)}<br>${sums(o.usd, o.cdf)} <span class="tag">${{ new: "Envoyée", contacted: "En contact", paid: "Payée", done: "Terminée", cancelled: "Annulée" }[o.status]}</span></div>`).join("");
+  }
+});
 </script>
 </body></html>
