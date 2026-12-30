@@ -1,5 +1,5 @@
 // Backend unique (Cloudflare Pages + D1).
-// Liaison D1 : DB. Variables : GOOGLE_CLIENT_ID, ADMIN_EMAIL, ADMIN_PATH (facultatif).
+// Liaison D1 : DB. Variables : GOOGLE_CLIENT_ID, ADMIN_EMAIL (plusieurs adresses séparées par virgule), ADMIN_PATH (facultatif).
 const DAY = 864e5, FOREVER = 4102444800000;
 const T = (name, cols) => `CREATE TABLE IF NOT EXISTS v2_${name}(${cols})`;
 const ID = "id INTEGER PRIMARY KEY AUTOINCREMENT";
@@ -78,7 +78,11 @@ async function route(request, env, url) {
 
   const session = token(request);
   const user = session ? await q("SELECT u.id,u.name,u.email FROM v2_sessions s JOIN v2_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?", await sha(session), now).first() : null;
-  if (user) user.admin = user.email.toLowerCase() === String(env.ADMIN_EMAIL || "").trim().toLowerCase();
+  const adminEmails = String(env.ADMIN_EMAIL || "")
+    .split(/[,;\n]/)
+    .map(email => email.trim().toLowerCase())
+    .filter(Boolean);
+  if (user) user.admin = adminEmails.includes(user.email.toLowerCase());
 
   const catalog = () => all("SELECT p.id,p.name,p.description,p.price,p.currency,p.image,p.available,p.seller_id,s.shop,s.city FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' AND s.paid_until>? ORDER BY p.id DESC LIMIT 200", now);
   if (path === "/api/config" || path === "/api/home") {
