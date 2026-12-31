@@ -67,13 +67,14 @@ async function start(pre) {
     };
     document.head.append(s);
   } else box.innerHTML = "<small style='color:#cbd8f0'>Connexion Google non configurée</small>";
+  if (!["/", "/index.html"].includes(location.pathname) && !matchMedia("(display-mode: standalone)").matches) box.insertAdjacentHTML("beforeend", `<button class="sec" id="install">Installer l'app</button>`);
   return { config, user };
 }
 
 const CATS = [["Alimentation","🍎"],["Vêtements","👕"],["Électronique","📱"],["Beauté","💄"],["Maison","🏠"],["Autres","🧺"]];
 const catField = v => `<label for="cat">Catégorie</label><select id="cat"><option value="">Choisir…</option>${CATS.map(([n]) => `<option ${n === v ? "selected" : ""}>${n}</option>`).join("")}</select>`;
-const extraFields = p => catField(p.category) + `<label for="old_price">Ancien prix (promo, facultatif)</label><input id="old_price" type="number" min="0" step="0.01" value="${+p.old_price || ""}"><label for="more">Autres photos (3 maximum)</label><input id="more" type="file" accept="image/*" multiple>`;
-const extras = async () => ({ category: $("#cat").value, old_price: $("#old_price").value, photos: await Promise.all([...$("#more").files].slice(0, 3).map(f => compress(f, 600, 90000))) });
+const extraFields = p => catField(p.category) + `<label for="qty">Quantité en stock (même approximative, ex. 20 ou 100)</label><input id="qty" type="number" min="0" inputmode="numeric" value="${esc(p.qty)}"><label for="old_price">Ancien prix (promo, facultatif)</label><input id="old_price" type="number" min="0" step="0.01" value="${+p.old_price || ""}"><label for="more">Autres photos (3 maximum)</label><input id="more" type="file" accept="image/*" multiple>`;
+const extras = async () => ({ qty: $("#qty").value, category: $("#cat").value, old_price: $("#old_price").value, photos: await Promise.all([...$("#more").files].slice(0, 3).map(f => compress(f, 600, 90000))) });
 function ask(title, value, type) {
   return new Promise(done => {
     const d = document.createElement("dialog");
@@ -97,13 +98,16 @@ const role = manifest.includes("m-d") ? "admin" : manifest.includes("m-v") ? "ve
 const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
 document.querySelectorAll("footer").forEach(f => f.remove());
-document.body.insertAdjacentHTML("beforeend", `<footer class="site"><b>Elsimart</b>
+const home = ["/", "/index.html"].includes(location.pathname);
+if (home) document.body.insertAdjacentHTML("beforeend", `<footer class="site"><b>Elsimart</b>
 <div><b>Contact</b><a href="https://wa.me/243999068707">${WA}0999 068 707</a><a href="mailto:eldradorm@gmail.com">${GM}eldradorm@gmail.com</a></div>
 ${installed ? "" : `<div><b>Application ${role}</b>${ios ? `<details><summary>Installer sur iPhone ou iPad</summary><ol><li>Ouvrez cette page dans Safari.</li><li>Touchez <b>Partager</b> (carré avec une flèche).</li><li>Choisissez <b>Sur l'écran d'accueil</b>, puis <b>Ajouter</b>.</li></ol></details>` : `<button id="install">Installer l'app</button>`}</div>`}
 <a class="terms" href="/legal">Conditions d'utilisation</a></footer>`);
 let prompter;
 addEventListener("beforeinstallprompt", e => { e.preventDefault(); prompter = e; });
-$("#install")?.addEventListener("click", async () => {
+document.addEventListener("click", async e => {
+  if (e.target.id !== "install") return;
+  if (ios) return toast("Dans Safari : Partager, puis « Sur l'écran d'accueil ».");
   if (!prompter) return toast("Ouvrez le menu ⋮ du navigateur, puis « Installer l'application » ou « Ajouter à l'écran d'accueil ».");
   prompter.prompt(); await prompter.userChoice; prompter = null;
 });

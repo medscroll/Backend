@@ -100,3 +100,10 @@ button,.btn{transition:transform .12s,filter .2s}button:active,.btn:active{trans
 #openCart.bump{animation:bump .4s}
 @keyframes rise{from{opacity:0;translate:0 14px}}@keyframes bump{40%{scale:1.3}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.composer{display:flex;align-items:flex-end;gap:8px;position:sticky;bottom:0;padding:8px 0 calc(8px + env(safe-area-inset-bottom,0px))}
+.composer textarea{flex:1;min-width:0;margin:0;min-height:46px;max-height:130px;border-radius:23px;resize:none;field-sizing:content}
+.composer button,.composer .plus{width:46px;height:46px;flex:none;margin:0;padding:0;border-radius:50%;display:grid;place-items:center;background:#1767ff;color:#fff;cursor:pointer}.composer .plus{font-size:26px}
+.ai{text-align:center}.spark{width:64px;height:64px;margin:auto;border-radius:18px;display:grid;place-items:center;font-size:30px;background:linear-gradient(135deg,#1767ff,#123a75)}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.quick button{margin:0;text-align:left;min-height:108px;border-radius:16px;background:linear-gradient(145deg,#1b2b55,#111a33);color:#fff;font-weight:700}.quick span{display:block;font-size:22px;margin-bottom:12px}
+.ai .answer,.ai .composer{text-align:left}.links{display:flex;gap:10px;justify-content:center;align-items:center;flex-wrap:wrap;margin:10px 0}.links a,.links button{margin:0}

@@ -31,7 +31,7 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS v2_customers_seller ON v2_customers(seller_id, name)"
 ];
 let ready, jwks, jwksAt = 0;
-const init = db => ready ||= db.batch(SCHEMA.map(s => db.prepare(s))).then(() => Promise.all(["v2_products ADD COLUMN category", "v2_sellers ADD COLUMN image", "v2_products ADD COLUMN old_price", "v2_products ADD COLUMN photos", "v2_sellers ADD COLUMN pay", "v2_orders ADD COLUMN pay_ref"].map(c => db.prepare(`ALTER TABLE ${c} TEXT DEFAULT ''`).run().catch(() => {})))).catch(e => { ready = null; throw e; });
+const init = db => ready ||= db.batch(SCHEMA.map(s => db.prepare(s))).then(() => Promise.all(["v2_products ADD COLUMN category", "v2_sellers ADD COLUMN image", "v2_products ADD COLUMN old_price", "v2_products ADD COLUMN photos", "v2_sellers ADD COLUMN pay", "v2_orders ADD COLUMN pay_ref", "v2_orders ADD COLUMN stocked", "v2_products ADD COLUMN qty", "v2_products ADD COLUMN qty0", "v2_sellers ADD COLUMN auto"].map(c => db.prepare(`ALTER TABLE ${c} TEXT DEFAULT ''`).run().catch(() => {})))).catch(e => { ready = null; throw e; });
 
 class Bad extends Error { constructor(m, status = 400) { super(m); this.status = status; } }
 const need = (ok, message, status) => { if (!ok) throw new Bad(message, status); };
@@ -166,7 +166,7 @@ async function route(request, env, url) {
     const lines = items.map(i => {
       const p = rows.find(r => r.id === Number(i.id)), qty = Math.min(99, Math.max(1, Math.floor(Number(i.qty) || 1)));
       total[p.currency] += p.price * qty;
-      return { name: p.name, qty, price: p.price, currency: p.currency };
+      return { id: p.id, name: p.name, qty, price: p.price, currency: p.currency };
     });
     const ref = "CMD-" + random(3).toUpperCase(), shop = rows[0];
     await q("INSERT INTO v2_orders(ref,seller_id,buyer_id,client,phone,items,usd,cdf,ip,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", ref, shop.seller_id, user?.id ?? null, client, tel, JSON.stringify(lines), total.USD, total.CDF, ip, now).run();
@@ -198,13 +198,13 @@ async function route(request, env, url) {
   if (path === "/api/inbox/count") return json({ n: (await q("SELECT (SELECT COUNT(*) FROM v2_messages WHERE to_id=?1 AND seen=0)+(SELECT COUNT(*) FROM v2_notes WHERE user_id=?1 AND seen=0) n", user.id).first()).n });
   if (path === "/api/inbox/last") return json({ text: (await q("SELECT text FROM v2_notes WHERE user_id=? ORDER BY id DESC LIMIT 1", user.id).first())?.text || "" });
   if (path === "/api/inbox" && method === "GET") {
-    const s = await q("SELECT status,paid_until,pay FROM v2_sellers WHERE user_id=?", user.id).first();
+    const s = await q("SELECT status,paid_until,pay,auto FROM v2_sellers WHERE user_id=?", user.id).first();
     if (s?.status === "verified" && s.paid_until > now && s.paid_until < now + 3 * DAY && !await q("SELECT 1 x FROM v2_notes WHERE user_id=? AND created_at>? AND text LIKE 'Ton abonnement expire%'", user.id, now - DAY).first()) await note(user.id, "Ton abonnement expire bientôt. Pense à le renouveler.");
     const rows = await all("SELECT m.*,CASE WHEN m.from_id=?1 THEN m.to_id ELSE m.from_id END peer FROM v2_messages m WHERE m.from_id=?1 OR m.to_id=?1 ORDER BY m.id DESC LIMIT 300", user.id);
     const ids = [...new Set(rows.map(r => r.peer))].slice(0, 50);
     const names = ids.length ? await all(`SELECT u.id,COALESCE(s.shop,u.name) name FROM v2_users u LEFT JOIN v2_sellers s ON s.user_id=u.id WHERE u.id IN (${ids.map(() => "?")})`, ...ids) : [];
     return json({
-      me: user.id, rows, names, seller: s?.status === "verified" ? { pay: s.pay || "{}" } : null,
+      me: user.id, rows, names, seller: s?.status === "verified" ? { pay: s.pay || "{}", auto: s.auto || "" } : null,
       support: (await admins()).find(a => a.id !== user.id)?.id || 0,
       shops: await all("SELECT user_id id,shop name FROM v2_sellers WHERE status='verified' AND paid_until>? AND user_id!=? ORDER BY shop LIMIT 100", now, user.id),
       notes: await all("SELECT text,seen,created_at FROM v2_notes WHERE user_id=? ORDER BY id DESC LIMIT 30", user.id),
@@ -225,6 +225,9 @@ async function route(request, env, url) {
     const img = b.image ? await image(b.image, 200000) : "";
     await q("INSERT INTO v2_messages(from_id,to_id,body,image,created_at) VALUES(?,?,?,?,?)", user.id, to, body, img, now).run();
     await note(to, "Nouveau message de " + user.name);
+    const auto = (await q("SELECT auto FROM v2_sellers WHERE user_id=? AND status='verified'", to).first())?.auto;
+    if (auto && !await q("SELECT 1 x FROM v2_messages WHERE from_id=? AND to_id=? AND created_at>?", to, user.id, now - DAY / 2).first())
+      await q("INSERT INTO v2_messages(from_id,to_id,body,created_at) VALUES(?,?,?,?)", to, user.id, "🤖 " + auto, now + 1).run();
     return json({ ok: true });
   }
   if (path === "/api/inbox/pay" && method === "POST") {
@@ -242,6 +245,10 @@ async function route(request, env, url) {
     await q("UPDATE v2_sellers SET pay=? WHERE user_id=? AND status='verified'", JSON.stringify({ "M-Pesa": txt(b.mpesa, 20), "Airtel Money": txt(b.airtel, 20), "Orange Money": txt(b.orange, 20) }), user.id).run();
     return json({ ok: true });
   }
+  if (path === "/api/inbox/auto" && method === "POST") {
+    await q("UPDATE v2_sellers SET auto=? WHERE user_id=? AND status='verified'", txt(b.auto, 800), user.id).run();
+    return json({ ok: true });
+  }
   if (path === "/api/inbox/push") {
     if (method === "GET") return json({ key: (await vapid(env.DB)).pub });
     const e = txt(b.endpoint, 600);
@@ -256,8 +263,9 @@ async function route(request, env, url) {
     need(r.n <= 10, "Limite de 10 questions par jour atteinte.", 429);
     const items = (await catalog()).slice(0, 30).map(p => `${p.name} (${p.price} ${p.currency}, ${p.shop})`).join("; ");
     const sales = await q("SELECT COUNT(*) n,COALESCE(SUM(usd),0) usd,COALESCE(SUM(cdf),0) cdf FROM v2_orders WHERE seller_id=? AND status IN ('paid','done')", user.id).first();
+    const mine = (await all("SELECT name,price,currency,qty FROM v2_products WHERE seller_id=? LIMIT 30", user.id)).map(p => `${p.name} (${p.price} ${p.currency}${p.qty ? ", stock " + p.qty : ""})`).join("; ");
     const out = await env.AI.run(env.AI_MODEL || "@cf/google/gemma-4-26b-a4b-it", { max_tokens: 500, chat_template_kwargs: { enable_thinking: false }, messages: [
-      { role: "system", content: `Tu es Elsimart AI, assistant commercial à Kinshasa. Réponds en français, brièvement. Tu aides à choisir des produits, rédiger des descriptions et conseiller les vendeurs. N'invente aucun produit ni prix. Catalogue : ${items || "vide"}. Ventes payées de cet utilisateur : ${sales.n} (${sales.usd} USD, ${sales.cdf} CDF).` },
+      { role: "system", content: `Tu es Elsimart AI, assistant commercial à Kinshasa. Réponds en français, brièvement. Tu aides à choisir des produits, rédiger des descriptions et conseiller les vendeurs. N'invente aucun produit ni prix. Catalogue : ${items || "vide"}. Produits de cet utilisateur : ${mine || "aucun"}. Ventes payées de cet utilisateur : ${sales.n} (${sales.usd} USD, ${sales.cdf} CDF).` },
       { role: "user", content: question }] });
     return json({ answer: out.choices?.[0]?.message?.content || out.response || "Pas de réponse, réessaie." });
   }
@@ -272,7 +280,12 @@ async function route(request, env, url) {
     let img = old?.image || "";
     if (b.image) { const next = await image(b.image, 400000); await dropImage(img); img = next; }
     if (old) await q("UPDATE v2_products SET name=?,description=?,price=?,currency=?,image=?,status=?,note='',category=?,old_price=?,photos=? WHERE id=?", name, description, price, cur, img, status, category, old_price, photos, old.id).run();
-    else await q("INSERT INTO v2_products(seller_id,name,description,price,currency,image,status,category,old_price,photos) VALUES(?,?,?,?,?,?,?,?,?,?)", sellerId, name, description, price, cur, img, status, category, old_price, photos).run();
+    let pid = old?.id;
+    if (!old) pid = (await q("INSERT INTO v2_products(seller_id,name,description,price,currency,image,status,category,old_price,photos) VALUES(?,?,?,?,?,?,?,?,?,?)", sellerId, name, description, price, cur, img, status, category, old_price, photos).run()).meta.last_row_id;
+    if (b.qty !== undefined && String(b.qty) !== String(old?.qty ?? "")) {
+      const n = b.qty === "" ? "" : String(Math.min(100000, Math.max(0, Math.floor(Number(b.qty) || 0))));
+      await q("UPDATE v2_products SET qty=?,qty0=?,available=? WHERE id=?", n, n, n === "0" ? 0 : 1, pid).run();
+    }
   }
   async function deleteProduct(p) { await q("DELETE FROM v2_products WHERE id=?", p.id).run(); await dropImage(p.image); for (const k of (p.photos || "").split(",")) await dropImage(k); }
 
@@ -411,6 +424,18 @@ async function route(request, env, url) {
   } else if (kind === "orders" && method === "PATCH") {
     need(own && ["new", "contacted", "paid", "done", "cancelled"].includes(b.status), "Statut invalide.");
     await q("UPDATE v2_orders SET status=? WHERE id=?", b.status, id).run();
+    const sold = ["paid", "done"].includes(b.status), done = own.stocked === "1";
+    if (sold ? !done : done && b.status === "cancelled") {
+      for (const l of JSON.parse(own.items)) {
+        const p = l.id && await q("SELECT id,name,qty,qty0 FROM v2_products WHERE id=? AND seller_id=?", l.id, me).first();
+        if (!p || p.qty === "" || p.qty == null) continue;
+        const before = Number(p.qty), after = Math.max(0, before + (sold ? -l.qty : l.qty)), low = Number(p.qty0) * 2 / 3;
+        await q("UPDATE v2_products SET qty=?,available=? WHERE id=?", String(after), after ? 1 : 0, p.id).run();
+        if (!after) await note(me, `Stock épuisé : ${p.name}`);
+        else if (before >= low && after < low) await note(me, `Stock à surveiller : ${p.name}, il reste environ ${after}`);
+      }
+      await q("UPDATE v2_orders SET stocked=? WHERE id=?", sold ? "1" : "", id).run();
+    }
     if (b.status !== own.status) await note(own.buyer_id, `Commande ${own.ref} : ${({ new: "nouvelle", contacted: "vendeur en contact", paid: "paiement confirmé", done: "livrée", cancelled: "annulée" })[b.status]}`);
   } else if (kind === "orders" && method === "POST") {
     const client = txt(b.client, 60), label = txt(b.label, 100) || "Vente", price = amount(b.amount), cur = currency(b.currency);

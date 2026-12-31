@@ -5,7 +5,7 @@
 <main id="main"><p>Chargement…</p></main>
 <script src="/app.js"></script>
 <script>
-let data, tab = "home", editing = null;
+let data, tab = location.hash === "#account" ? "account" : "home", editing = null;
 const STATUS = { new: "Nouvelle", contacted: "Contacté", paid: "Payée", done: "Terminée", cancelled: "Annulée" };
 const PSTATUS = { pending: "En attente d'accord", approved: "En ligne", rejected: "Refusé" };
 const paid = () => data.orders.filter(o => o.status === "paid" || o.status === "done");
@@ -36,7 +36,7 @@ const views = {
   products() {
     const s = data.seller, p = editing || {};
     const form = s.paid_until > Date.now() ? `<div class="card"><h3>${editing ? "Modifier" : "Ajouter un produit"}</h3>${field("pname", "Nom", p.name)}${field("price", "Prix", p.price, 'type="number" min="0" step="0.01"')}${extraFields(p)}<label for="cur">Devise</label><select id="cur">${currencies(p.currency)}</select><label for="desc">Description</label><textarea id="desc">${esc(p.description)}</textarea>${field("photo", "Photo", "", 'type="file" accept="image/*"')}<button data-a="saveProduct">Envoyer pour validation</button> ${editing ? '<button class="sec" data-a="cancel">Annuler</button>' : ""}</div>` : `<div class="card">Ton abonnement n'est pas actif. Va dans « Abonnement » pour publier.</div>`;
-    return form + `<div class="grid">` + data.products.map(x => `<div class="card">${x.image ? `<img src="/img/${esc(x.image)}" alt="">` : ""}<h3>${esc(x.name)}</h3>${money(x.price, x.currency)} <span class="tag">${PSTATUS[x.status]}</span> ${x.available ? "" : '<span class="tag">Épuisé</span>'}<p><small>${esc(x.note)}</small></p><button class="sec" data-a="edit" data-id="${x.id}">Modifier</button> <button class="sec" data-a="stock" data-id="${x.id}">${x.available ? "Marquer épuisé" : "Remettre en stock"}</button> <button class="red" data-a="del" data-k="products" data-id="${x.id}">Supprimer</button></div>`).join("") + `</div>`;
+    return form + `<div class="grid">` + data.products.map(x => `<div class="card">${x.image ? `<img src="/img/${esc(x.image)}" alt="">` : ""}<h3>${esc(x.name)}</h3>${money(x.price, x.currency)} <span class="tag">${PSTATUS[x.status]}</span> ${x.available ? "" : '<span class="tag">Épuisé</span>'} ${x.qty ? `<small>Stock : ${esc(x.qty)}</small>` : ""}<p><small>${esc(x.note)}</small></p><button class="sec" data-a="edit" data-id="${x.id}">Modifier</button> <button class="sec" data-a="stock" data-id="${x.id}">${x.available ? "Marquer épuisé" : "Remettre en stock"}</button> <button class="red" data-a="del" data-k="products" data-id="${x.id}">Supprimer</button></div>`).join("") + `</div>`;
   },
   orders() {
     return `<details class="card"><summary>Noter une vente faite hors du site</summary>${field("mclient", "Client")}${field("mlabel", "Article")}${field("mamount", "Montant", "", 'type="number" min="0" step="0.01"')}<select id="mcur">${currencies()}</select><button data-a="manual">Enregistrer comme payée</button></details>` +

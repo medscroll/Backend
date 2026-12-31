@@ -11,7 +11,7 @@ const bubble = m => `<div class="bubble ${m.from_id === data.me ? "mine" : ""}">
 const views = {
   msg() {
     if (peer) return `<button class="sec" id="back">← Boîte de réception</button><h2>${esc(nameOf(peer))}</h2>${data.rows.filter(m => m.peer === peer).reverse().map(bubble).join("")}
-      <div class="card"><textarea id="body" maxlength="1000" placeholder="Ton message"></textarea><input id="file" type="file" accept="image/*"><button id="send">Envoyer</button></div>`;
+      <div class="composer"><label class="plus" aria-label="Joindre une photo">+<input id="file" type="file" accept="image/*" hidden></label><textarea id="body" rows="1" maxlength="1000" placeholder="Message"></textarea><button id="send" aria-label="Envoyer">➤</button></div>`;
     const seen = new Set(), list = data.rows.filter(m => !seen.has(m.peer) && seen.add(m.peer));
     return `<select id="new"><option value="">Écrire à une boutique…</option>${data.shops.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
       ${data.support ? `<button class="sec" data-peer="${data.support}">Contacter l'administration</button>` : ""}
@@ -20,16 +20,22 @@ const views = {
   notes: () => `<button id="alerts">Activer les alertes sur ce téléphone</button>${data.notes.map(n => `<div class="card">${n.seen ? "" : "🔵 "}${esc(n.text)}<br><small>${new Date(n.created_at).toLocaleString("fr-FR")}</small></div>`).join("") || "<p>Aucune notification.</p>"}`,
   pay() {
     const s = data.seller && JSON.parse(data.seller.pay);
-    return (s ? `<div class="card"><h3>Mes numéros pour recevoir l'argent</h3>${[["mpesa", "M-Pesa"], ["airtel", "Airtel Money"], ["orange", "Orange Money"]].map(([k, l]) => `<label for="${k}">${l}</label><input id="${k}" inputmode="tel" value="${esc(s[l] || "")}">`).join("")}<button id="numbers">Enregistrer</button></div>` : "") +
+    return (s ? `<div class="card"><h3>Mes numéros pour recevoir l'argent</h3>${[["mpesa", "M-Pesa"], ["airtel", "Airtel Money"], ["orange", "Orange Money"]].map(([k, l]) => `<label for="${k}">${l}</label><input id="${k}" inputmode="tel" value="${esc(s[l] || "")}">`).join("")}<button id="numbers">Enregistrer</button></div><div class="card"><h3>Réponse automatique</h3><textarea id="auto" rows="5" maxlength="800" placeholder="Ex. : Merci ! Nous avons aussi des tailles 37 à 46 et des modèles non affichés. Je vous réponds bientôt.">${esc(data.seller.auto)}</textarea><button id="saveAuto">Enregistrer</button><small>Envoyée au client qui écrit. Laisse vide pour désactiver.</small></div>` : "") +
       `<h2>Mes achats</h2>` + (data.orders.map(o => { const nums = Object.entries(JSON.parse(o.pay || "{}")).filter(x => x[1]), open = ["new", "contacted"].includes(o.status);
         return `<div class="card"><b>${esc(o.ref)} · ${esc(o.shop)}</b><div class="price">${sums(o.usd, o.cdf)}</div><span class="tag">${open && o.pay_ref ? "Paiement en attente" : STATUS[o.status]}</span>
         ${open ? `<p>${nums.map(([l, v]) => `${l} : <b>${esc(v)}</b>`).join("<br>") || "Ce vendeur n'a pas encore ajouté de numéro."}</p>${nums.length ? `<small>Envoie le montant au vendeur, puis colle la référence du SMS.</small><input id="ref${o.id}" maxlength="80" value="${esc(o.pay_ref)}" placeholder="Référence"><button data-pay="${o.id}">J'ai payé</button>` : ""}` : ""}</div>`; }).join("") || "<p>Aucun achat.</p>");
   },
-  ai: () => `<div class="card"><h3>Elsimart AI</h3><textarea id="question" maxlength="600" placeholder="Ex. : rédige la description d'un maillot"></textarea><button id="ask">Demander</button><p class="answer">${esc(answer)}</p><small>10 questions par jour. L'assistant peut se tromper.</small></div>`
+  ai: () => `<div class="card ai"><div class="spark">✨</div><h2>Elsimart AI</h2><b>Votre intelligence commerciale.</b><p>L'assistant qui vous aide à vendre, gérer et développer votre activité.</p>
+    <div class="quick">${[["📈", "Analyser mes ventes", "Analyse mes ventes et dis-moi quoi améliorer."], ["📣", "Créer une publicité", "Rédige une courte publicité pour mes produits."], ["📦", "Améliorer mes produits", "Propose de meilleures descriptions pour mes produits."], ["💡", "Conseils business", "Donne-moi trois conseils pour vendre plus à Kinshasa."]].map(([i, l, q]) => `<button data-q="${esc(q)}"><span>${i}</span>${l}</button>`).join("")}</div>
+    ${answer ? `<p class="answer">${esc(answer)}</p>` : ""}
+    <div class="composer"><textarea id="question" rows="1" maxlength="600" placeholder="Posez votre question à Elsimart AI…"></textarea><button id="ask" aria-label="Envoyer">➤</button></div>
+    <div class="links"><a href="/vendeur#account">Abonnement</a><a href="#pay">Paiements</a>${data.support ? `<button class="sec" data-peer="${data.support}" data-help>Aide</button>` : ""}</div>
+    <small>10 questions par jour. L'assistant peut se tromper.</small></div>`
 };
 function render() {
   $("#tabs").innerHTML = [["msg", "Messages"], ["notes", "Notifications"], ["pay", "Paiements"], ["ai", "Assistant"]].map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("");
   $("#main").innerHTML = views[tab]();
+  if (tab === "msg" && peer) scrollTo(0, document.body.scrollHeight);
 }
 const load = async () => { data = await api("inbox"); render(); };
 const post = async (path, body) => { const r = await api("inbox/" + path, "POST", body); await load(); return r; };
@@ -42,15 +48,17 @@ async function alerts() {
   await api("inbox/push", "POST", { endpoint: sub.endpoint }); toast("Alertes activées.");
 }
 addEventListener("hashchange", () => location.reload());
-document.addEventListener("change", e => { if (e.target.id === "new" && e.target.value) run(() => openChat(+e.target.value)); });
+document.addEventListener("change", e => { if (e.target.id === "file") e.target.parentNode.firstChild.textContent = e.target.files[0] ? "✓" : "+"; if (e.target.id === "new" && e.target.value) run(() => openChat(+e.target.value)); });
 document.addEventListener("click", e => run(async () => {
-  const t = e.target.closest("[data-tab],[data-peer],[data-pay],button"); if (!t || !data) return;
+  const t = e.target.closest("[data-tab],[data-peer],[data-pay],[data-q],button"); if (!t || !data) return;
   if (t.dataset.tab) { tab = t.dataset.tab; peer = 0; render(); if (tab === "notes") await api("inbox/seen", "POST", {}); }
-  else if (t.dataset.peer) await openChat(+t.dataset.peer);
+  else if (t.dataset.peer) { if ("help" in t.dataset) tab = "msg"; await openChat(+t.dataset.peer); }
   else if (t.dataset.pay) { await post("pay", { id: +t.dataset.pay, reference: $("#ref" + t.dataset.pay).value }); toast("Envoyé. Le vendeur va vérifier."); }
   else if (t.id === "back") { peer = 0; render(); }
   else if (t.id === "alerts") await alerts();
   else if (t.id === "numbers") { await post("numbers", { mpesa: $("#mpesa").value, airtel: $("#airtel").value, orange: $("#orange").value }); toast("Enregistré."); }
+  else if (t.dataset.q) { $("#question").value = t.dataset.q; $("#question").focus(); }
+  else if (t.id === "saveAuto") { await post("auto", { auto: $("#auto").value }); toast("Enregistré."); }
   else if (t.id === "send") { t.disabled = true; const f = $("#file").files[0]; try { await post("send", { to: peer, body: $("#body").value, image: f && await compress(f) }); } finally { t.disabled = false; } }
   else if (t.id === "ask") { t.disabled = true; try { answer = (await api("inbox/ai", "POST", { question: $("#question").value })).answer; render(); } finally { t.disabled = false; } }
 }));
