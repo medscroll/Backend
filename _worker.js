@@ -429,10 +429,10 @@ async function route(request, env, url) {
       for (const l of JSON.parse(own.items)) {
         const p = l.id && await q("SELECT id,name,qty,qty0 FROM v2_products WHERE id=? AND seller_id=?", l.id, me).first();
         if (!p || p.qty === "" || p.qty == null) continue;
-        const before = Number(p.qty), after = Math.max(0, before + (sold ? -l.qty : l.qty)), low = Number(p.qty0) * 2 / 3;
+        const before = Number(p.qty), after = Math.max(0, before + (sold ? -l.qty : l.qty)), low = Number(p.qty0) / 3;
         await q("UPDATE v2_products SET qty=?,available=? WHERE id=?", String(after), after ? 1 : 0, p.id).run();
         if (!after) await note(me, `Stock épuisé : ${p.name}`);
-        else if (before >= low && after < low) await note(me, `Stock à surveiller : ${p.name}, il reste environ ${after}`);
+        else if (before > low && after <= low) await note(me, `Stock à surveiller : ${p.name}, il reste environ ${after}`);
       }
       await q("UPDATE v2_orders SET stocked=? WHERE id=?", sold ? "1" : "", id).run();
     }

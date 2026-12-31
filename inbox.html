@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Messages · Elsimart</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/m-a.json"><meta name="theme-color" content="#040f2e"></head>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content"><meta name="robots" content="noindex"><title>Messages · Elsimart</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/m-a.json"><meta name="theme-color" content="#040f2e"></head>
 <body><header class="top"><a class="brand" href="/">Elsimart</a><div id="auth"></div><nav id="tabs"></nav></header>
 <main id="main"><p>Chargement…</p></main>
 <script src="/app.js"></script>
@@ -8,10 +8,13 @@ let data, tab = ["msg", "notes", "pay", "ai"].includes(location.hash.slice(1)) ?
 const STATUS = { new: "En attente", contacted: "En contact", paid: "Payée", done: "Livrée", cancelled: "Annulée" };
 const nameOf = id => data.names.concat(data.shops).find(x => x.id === id)?.name || (id === data.support ? "Administration" : "Utilisateur");
 const bubble = m => `<div class="bubble ${m.from_id === data.me ? "mine" : ""}">${esc(m.body)}${m.image ? `<a href="/img/${esc(m.image)}" target="_blank"><img src="/img/${esc(m.image)}" alt="Pièce jointe"></a>` : ""}<small>${new Date(m.created_at).toLocaleString("fr-FR")}</small></div>`;
+const icon = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const QUICK = [['<path d="m3 17 6-6 4 4 8-8M15 7h6v6"/>', "Analyser<br>mes ventes", "Analyse mes ventes et dis-moi quoi améliorer."], ['<path d="M4 10v4l14 5V5zM7 15v4h4v-3"/>', "Créer une<br>publicité", "Rédige une courte publicité pour mes produits."], ['<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.500l8 4.5 8-4.5M12 12v9"/>', "Améliorer<br>mes produits", "Propose de meilleures descriptions pour mes produits."], ['<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3 11v1h6v-1a6 6 0 0 0-3-11z"/>', "Conseils<br>business", "Donne-moi trois conseils pour vendre plus à Kinshasa."]];
 const views = {
   msg() {
-    if (peer) return `<button class="sec" id="back">← Boîte de réception</button><h2>${esc(nameOf(peer))}</h2>${data.rows.filter(m => m.peer === peer).reverse().map(bubble).join("")}
-      <div class="composer"><label class="plus" aria-label="Joindre une photo">+<input id="file" type="file" accept="image/*" hidden></label><textarea id="body" rows="1" maxlength="1000" placeholder="Message"></textarea><button id="send" aria-label="Envoyer">➤</button></div>`;
+    if (peer) return `<div class="chat"><div class="chathead"><button id="back" aria-label="Retour">←</button><b>${esc(nameOf(peer))}</b></div>
+      <div class="msgs">${data.rows.filter(m => m.peer === peer).reverse().map(bubble).join("")}</div>
+      <div class="composer"><label class="plus" aria-label="Joindre une photo">+<input id="file" type="file" accept="image/*" hidden></label><textarea id="body" rows="1" maxlength="1000" placeholder="Message"></textarea><button id="send" aria-label="Envoyer">➤</button></div></div>`;
     const seen = new Set(), list = data.rows.filter(m => !seen.has(m.peer) && seen.add(m.peer));
     return `<select id="new"><option value="">Écrire à une boutique…</option>${data.shops.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
       ${data.support ? `<button class="sec" data-peer="${data.support}">Contacter l'administration</button>` : ""}
@@ -25,17 +28,21 @@ const views = {
         return `<div class="card"><b>${esc(o.ref)} · ${esc(o.shop)}</b><div class="price">${sums(o.usd, o.cdf)}</div><span class="tag">${open && o.pay_ref ? "Paiement en attente" : STATUS[o.status]}</span>
         ${open ? `<p>${nums.map(([l, v]) => `${l} : <b>${esc(v)}</b>`).join("<br>") || "Ce vendeur n'a pas encore ajouté de numéro."}</p>${nums.length ? `<small>Envoie le montant au vendeur, puis colle la référence du SMS.</small><input id="ref${o.id}" maxlength="80" value="${esc(o.pay_ref)}" placeholder="Référence"><button data-pay="${o.id}">J'ai payé</button>` : ""}` : ""}</div>`; }).join("") || "<p>Aucun achat.</p>");
   },
-  ai: () => `<div class="card ai"><div class="spark">✨</div><h2>Elsimart AI</h2><b>Votre intelligence commerciale.</b><p>L'assistant qui vous aide à vendre, gérer et développer votre activité.</p>
-    <div class="quick">${[["📈", "Analyser mes ventes", "Analyse mes ventes et dis-moi quoi améliorer."], ["📣", "Créer une publicité", "Rédige une courte publicité pour mes produits."], ["📦", "Améliorer mes produits", "Propose de meilleures descriptions pour mes produits."], ["💡", "Conseils business", "Donne-moi trois conseils pour vendre plus à Kinshasa."]].map(([i, l, q]) => `<button data-q="${esc(q)}"><span>${i}</span>${l}</button>`).join("")}</div>
+  ai: () => `<div class="ai"><div class="spark">${icon('<path d="M11 5c.8 4.2 2.8 6.2 7 7-4.2.8-6.2 2.8-7 7-.8-4.2-2.8-6.2-7-7 4.2-.8 6.2-2.8 7-7z"/><circle cx="18" cy="5" r="1.8"/>')}</div>
+    <h2>Elsimart AI</h2><h3>Votre intelligence commerciale.</h3><p>L'assistant intelligent qui vous aide à vendre, gérer et développer votre activité.</p><hr>
+    <div class="quick">${QUICK.map(([d, l, q]) => `<button data-q="${esc(q)}">${icon(d)}<span>${l}</span></button>`).join("")}</div>
     ${answer ? `<p class="answer">${esc(answer)}</p>` : ""}
-    <div class="composer"><textarea id="question" rows="1" maxlength="600" placeholder="Posez votre question à Elsimart AI…"></textarea><button id="ask" aria-label="Envoyer">➤</button></div>
+    <div class="ask"><textarea id="question" rows="2" maxlength="600" placeholder="Posez votre question à Elsimart AI…"></textarea><button id="ask" aria-label="Envoyer">${icon('<path d="M21 3 3 10.5l7 2.5 2.5 7zM10 13l11-10"/>')}</button></div></div>
     <div class="links"><a href="/vendeur#account">Abonnement</a><a href="#pay">Paiements</a>${data.support ? `<button class="sec" data-peer="${data.support}" data-help>Aide</button>` : ""}</div>
-    <small>10 questions par jour. L'assistant peut se tromper.</small></div>`
+    <p class="links"><small>10 questions par jour. L'assistant peut se tromper.</small></p>`
 };
+function fit() { const c = $(".chat"), v = window.visualViewport; if (!c || !v) return; c.style.height = v.height + "px"; c.style.top = v.offsetTop + "px"; const l = $(".msgs"); l.scrollTop = l.scrollHeight; }
+window.visualViewport?.addEventListener("resize", fit); window.visualViewport?.addEventListener("scroll", fit);
 function render() {
   $("#tabs").innerHTML = [["msg", "Messages"], ["notes", "Notifications"], ["pay", "Paiements"], ["ai", "Assistant"]].map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("");
   $("#main").innerHTML = views[tab]();
-  if (tab === "msg" && peer) scrollTo(0, document.body.scrollHeight);
+  const list = $(".msgs"); document.body.style.overflow = list ? "hidden" : "";
+  if (list) { list.scrollTop = list.scrollHeight; fit(); }
 }
 const load = async () => { data = await api("inbox"); render(); };
 const post = async (path, body) => { const r = await api("inbox/" + path, "POST", body); await load(); return r; };
