@@ -87,7 +87,7 @@ async function route(request, env, url) {
   const catalog = () => all("SELECT p.id,p.name,p.description,p.price,p.currency,p.image,p.available,p.seller_id,s.shop,s.city FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' AND s.paid_until>? ORDER BY p.id DESC LIMIT 200", now);
   if (path === "/api/config" || path === "/api/home") {
     const s = await settings();
-    const config = { clientId: env.GOOGLE_CLIENT_ID || "", site_name: s.site_name || "Elsimart", rate: Number(s.rate) || 0, banner_text: s.banner_text || "", banner_image: s.banner_image || "" };
+    const config = { emails: adminEmails, clientId: env.GOOGLE_CLIENT_ID || "", site_name: s.site_name || "Elsimart", rate: Number(s.rate) || 0, banner_text: s.banner_text || "", banner_image: s.banner_image || "" };
     if (path === "/api/config") return json(config);
     return json({ config, user: user && { name: user.name, email: user.email, admin: user.admin }, products: await catalog() });
   }

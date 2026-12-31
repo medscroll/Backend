@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Espace vendeur</title><link rel="stylesheet" href="/style.css"></head>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Espace vendeur</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/m-v.json"><link rel="apple-touch-icon" href="/icon-v192.png"><meta name="theme-color" content="#040f2e"></head>
 <body class="dash">
 <header><a class="brand" href="/">← Boutiques</a><div id="auth"></div></header>
 <nav class="tabs" id="tabs"></nav>
 <main id="main"><p>Chargement…</p></main>
+<footer><a href="/legal">Confidentialité et conditions</a><div class="contacts"></div></footer>
 <script src="/app.js"></script>
 <script>
 let data, tab = "home", editing = null;
@@ -66,6 +67,7 @@ const TABS = { home: "Accueil", products: "Produits", orders: "Commandes", custo
 
 function render() {
   const s = data.seller;
+  if (s?.status === "verified" && s.paid_until > Date.now() && s.paid_until - Date.now() < 5 * 864e5) toast("Ton abonnement expire le " + day(s.paid_until) + ". Pense à le renouveler.", true);
   if (!s || s.status === "rejected") {
     $("#tabs").innerHTML = "";
     $("#main").innerHTML = `<div class="card"><h2>Ouvrir ma boutique</h2>${s ? `<p class="tag">Demande refusée. ${esc(s.note)}</p>` : ""}${profileFields(s)}${field("idphoto", "Photo de ta pièce d'identité", "", 'type="file" accept="image/*"')}<p><small>Vue uniquement par l'administrateur, puis effacée après sa décision.</small></p><button data-a="apply">Envoyer ma demande</button></div>`;

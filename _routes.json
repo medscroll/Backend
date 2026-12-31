@@ -1,5 +1,1 @@
-{
-  "version": 1,
-  "include": ["/*"],
-  "exclude": ["/", "/index.html", "/vendeur", "/vendeur.html", "/app.js", "/style.css"]
-}
+{"version": 1, "include": ["/*"], "exclude": ["/", "/index.html", "/vendeur", "/vendeur.html", "/app.js", "/style.css", "/sw.js", "/legal", "/legal.html", "/1.jpg", "/2.jpg", "/3.jpg", "/m-a.json", "/m-v.json", "/m-d.json", "/icon-a192.png", "/icon-a512.png", "/icon-v192.png", "/icon-v512.png", "/icon-d192.png", "/icon-d512.png"]}

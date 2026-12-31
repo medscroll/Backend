@@ -33,9 +33,12 @@ async function compress(file, max = 700, limit = 120000) {
   return out;
 }
 
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
 async function start(pre) {
   const config = pre?.config || await api("config"), { user } = pre || await api("me");
   if ($("#brand")) $("#brand").textContent = config.site_name;
+  document.querySelectorAll(".contacts").forEach(e => e.innerHTML = `Contact : <a href="https://wa.me/243999068707">WhatsApp 0999 068 707</a>` + (config.emails || []).map(m => `<a href="mailto:${esc(m)}">${esc(m)}</a>`).join(""));
   const box = $("#auth");
   if (user) {
     box.innerHTML = `<small style="color:#cbd8f0">${esc(user.name)}</small> <button class="sec" id="out">Quitter</button>`;

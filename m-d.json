@@ -1,0 +1,1 @@
+{"name": "Elsimart Admin", "short_name": "Admin", "display": "standalone", "background_color": "#071a45", "theme_color": "#040f2e", "icons": [{"src": "/icon-d192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"}, {"src": "/icon-d512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]}

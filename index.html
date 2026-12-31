@@ -1,17 +1,19 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Boutiques</title><link rel="stylesheet" href="/style.css"></head>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Boutiques</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/m-a.json"><link rel="apple-touch-icon" href="/icon-a192.png"><meta name="theme-color" content="#040f2e"></head>
 <body>
-<header><a class="brand" id="brand" href="/">Elsimart</a><input id="search" placeholder="Rechercher un produit…"><button id="openCart">🛒 <span id="count">0</span></button><div id="auth"></div></header>
-<nav class="bar"><a href="#shops">Boutiques</a><a href="#grid">Produits</a><a href="/vendeur">Vendre ici</a></nav>
+<header class="top"><a class="brand" id="brand" href="/">Elsimart</a><input id="search" type="search" placeholder="Rechercher un produit…">
+<details class="acc"><summary aria-label="Mon compte">👤</summary><div id="auth"></div></details><button id="openCart" aria-label="Panier">🛒<span id="count">0</span></button>
+<nav><a href="#grid">☰ Tous les produits</a><a href="#shops">Boutiques</a><a href="/vendeur">Vendre ici</a><a href="/legal">Aide</a></nav></header>
 <main>
-  <section class="hero"><h1>Découvrez, achetez, profitez !</h1><p>Des vendeurs vérifiés, une commande simple sur WhatsApp.</p><a class="btn" href="#grid">Explorer le catalogue</a></section>
+  <div class="slides" id="slides"><img src="/1.jpg" alt="Elsimart, bonne année 2027"><img src="/2.jpg" alt="Elsimart, solutions et performance"><img src="/3.jpg" alt="Elsimart, vos courses simplement"><div class="hero"><h1>Découvrez, achetez, profitez !</h1><p>Des vendeurs vérifiés, une commande simple sur WhatsApp.</p><a class="btn" href="#grid">Explorer le catalogue</a></div></div>
   <ul class="trust"><li>🛡️ Vendeurs vérifiés</li><li>💬 Commande WhatsApp</li><li>🤝 Paiement au vendeur</li><li>🚚 Livraison à convenir</li></ul>
-  <div id="banner"></div>
+  <h2 id="banner"></h2>
   <h2>Boutiques</h2><div id="shops" class="shops"></div>
   <h2>Produits</h2><select id="shop"></select>
   <div id="grid" class="grid"><p>Chargement…</p></div>
   <section id="mine"></section>
   <section class="hero mini"><b>Be unique. Be bold. Be blue.</b><a class="btn" href="/vendeur">Ouvrir ma boutique</a></section>
+<footer><a href="/legal">Confidentialité et conditions</a><div class="contacts"></div></footer>
 </main>
 <dialog id="cart"></dialog>
 <script src="/app.js"></script>
@@ -72,7 +74,8 @@ $("#search").oninput = grid; $("#shop").onchange = grid;
 run(async () => {
   const home = await api("home"), { config, user } = await start(home);
   me = user; rate = config.rate; document.title = config.site_name;
-  $("#banner").innerHTML = (config.banner_image ? `<img class="banner" src="/img/${esc(config.banner_image)}" alt="">` : "") + (config.banner_text ? `<h2>${esc(config.banner_text)}</h2>` : "");
+  if (config.banner_image) $("#slides").insertAdjacentHTML("afterbegin", `<img class="banner" src="/img/${esc(config.banner_image)}" alt="">`);
+  $("#banner").textContent = config.banner_text;
   products = home.products;
   Object.keys(cart).forEach(k => { if (!products.some(p => p.id == k)) delete cart[k]; });
   $("#shop").innerHTML = "<option value=''>Toutes les boutiques</option>" + [...new Map(products.map(p => [p.seller_id, p.shop]))].map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join("");
@@ -84,5 +87,7 @@ run(async () => {
     if (orders.length) $("#mine").innerHTML = "<h2>Mes commandes</h2>" + orders.map(o => `<div class="card"><b>${esc(o.ref)}</b> · ${esc(o.shop)} · ${day(o.created_at)}<br>${sums(o.usd, o.cdf)} <span class="tag">${{ new: "Envoyée", contacted: "En contact", paid: "Payée", done: "Terminée", cancelled: "Annulée" }[o.status]}</span></div>`).join("");
   }
 });
+const sl = $("#slides");
+setInterval(() => { if (!document.hidden) sl.scrollTo({ left: sl.scrollLeft + sl.clientWidth >= sl.scrollWidth - 5 ? 0 : sl.scrollLeft + sl.clientWidth, behavior: "smooth" }); }, 4500);
 </script>
 </body></html>
