@@ -50,7 +50,8 @@ async function start(pre) {
   if (!box.closest(".acc")) { const d = document.createElement("details"); d.className = "acc"; d.innerHTML = `<summary aria-label="Mon compte"></summary>`; box.before(d); d.append(box); }
   avatar(store.get("avatar"));
   if (user && !$(".bell")) {
-    box.closest(".acc").insertAdjacentHTML("beforebegin", `<a class="bell" href="/inbox" aria-label="Messages et notifications">🔔<i hidden></i></a>`);
+    box.closest(".acc").insertAdjacentHTML("beforebegin", `<a class="aibtn" href="/inbox#ai" aria-label="Elsimart AI"><svg viewBox="0 0 24 24"><path d="M11 5c.8 4.2 2.8 6.2 7 7-4.2.8-6.2 2.8-7 7-.8-4.2-2.8-6.2-7-7 4.2-.8 6.2-2.8 7-7z"/><circle cx="18" cy="5" r="1.8"/></svg></a>`);
+    box.closest(".acc").insertAdjacentHTML("afterend", `<a class="bell" href="/inbox" aria-label="Messages et notifications">🔔<i hidden></i></a>`);
     const count = () => document.hidden || api("inbox/count").then(({ n }) => { const i = $(".bell i"); i.hidden = !n; i.textContent = n > 99 ? "99+" : n; }).catch(() => {});
     count(); setInterval(count, 90000);
   }

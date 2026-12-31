@@ -119,3 +119,12 @@ main>.chat{position:fixed;left:0;right:0;top:0;height:100dvh;z-index:20;display:
 .ai .quick{margin:0 0 10px}.ai .quick button{background:#242424;border-radius:16px;min-height:132px;padding:16px;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;font-size:18px;line-height:1.4}.ai .quick span{font-size:inherit;margin:0}
 .ask{background:#222;border-radius:18px;padding:6px 8px 8px;text-align:right}.ai .ask textarea{width:100%;margin:0;background:none;border:0;color:#fff;resize:none;box-shadow:none}.ai .ask button{margin:0;width:42px;height:42px;padding:0;background:none;color:#cfcfd4}
 .ai .answer{background:#161616;border-radius:14px;padding:12px;color:#fff}
+
+.aibtn{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,#1767ff,#123a75);color:#fff}.aibtn svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+header .bell{align-self:flex-start;margin:-6px 0 0 -20px;z-index:3;font-size:15px;padding:3px}header .bell i{top:-4px;right:-6px;font-size:10px;line-height:14px}
+.top #openCart{order:0}@media(max-width:560px){.top #search{flex:1 1 calc(100% - 64px)}.top #openCart{order:1}}
+body,header,.top nav button{transition:background-color .6s,color .6s,transform .12s}
+body.aimode{background:#000;color:#fff;animation:toblack .8s ease}body.aimode header{background:#000;animation:toblack .8s ease}
+body.aimode .top nav button{background:#1c1c1e;color:#fff}body.aimode .top nav button.on{background:#333336;box-shadow:inset 0 0 0 1px #ffffff55}
+@keyframes toblack{from{background-color:#0a2a6e}}
+.ai .answer{text-align:left;white-space:pre-wrap;margin:8px 0}.ai .answer.mine{background:#173a6e;margin-left:14%}.sending{opacity:.6}

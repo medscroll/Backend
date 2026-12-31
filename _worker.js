@@ -20,6 +20,7 @@ const SCHEMA = [
   T("notes", `${ID}, user_id INTEGER NOT NULL, text TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL`),
   T("push", "endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL"),
   T("vapid", "id INTEGER PRIMARY KEY, pub TEXT NOT NULL, key TEXT NOT NULL"),
+  T("aichat", `${ID}, user_id INTEGER NOT NULL, day INTEGER NOT NULL, q TEXT NOT NULL, a TEXT NOT NULL`),
   T("ai", "user_id INTEGER NOT NULL, day INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(user_id,day)"),
   "CREATE INDEX IF NOT EXISTS v2_messages_to ON v2_messages(to_id,seen)",
   "CREATE INDEX IF NOT EXISTS v2_messages_from ON v2_messages(from_id)",
@@ -98,7 +99,7 @@ async function notify(db, uid, text) {
   } catch (e) { console.log(e.stack); }
 }
 
-async function route(request, env, url) {
+async function route(request, env, url, ctx) {
   const path = url.pathname, method = request.method, now = Date.now();
   const q = (sql, ...a) => env.DB.prepare(sql).bind(...a);
   const all = async (sql, ...a) => (await q(sql, ...a).all()).results;
@@ -204,7 +205,8 @@ async function route(request, env, url) {
     const ids = [...new Set(rows.map(r => r.peer))].slice(0, 50);
     const names = ids.length ? await all(`SELECT u.id,COALESCE(s.shop,u.name) name FROM v2_users u LEFT JOIN v2_sellers s ON s.user_id=u.id WHERE u.id IN (${ids.map(() => "?")})`, ...ids) : [];
     return json({
-      me: user.id, rows, names, seller: s?.status === "verified" ? { pay: s.pay || "{}", auto: s.auto || "" } : null,
+      me: user.id, rows, names,
+      chat: await all("SELECT q,a FROM v2_aichat WHERE user_id=? AND day=? ORDER BY id", user.id, Math.floor((now + 36e5) / DAY)), seller: s?.status === "verified" ? { pay: s.pay || "{}", auto: s.auto || "" } : null,
       support: (await admins()).find(a => a.id !== user.id)?.id || 0,
       shops: await all("SELECT user_id id,shop name FROM v2_sellers WHERE status='verified' AND paid_until>? AND user_id!=? ORDER BY shop LIMIT 100", now, user.id),
       notes: await all("SELECT text,seen,created_at FROM v2_notes WHERE user_id=? ORDER BY id DESC LIMIT 30", user.id),
@@ -224,7 +226,7 @@ async function route(request, env, url) {
     need((await q("SELECT COUNT(*) n FROM v2_messages WHERE from_id=? AND created_at>?", user.id, now - 6e4).first()).n < 15, "Doucement : réessaie dans une minute.", 429);
     const img = b.image ? await image(b.image, 200000) : "";
     await q("INSERT INTO v2_messages(from_id,to_id,body,image,created_at) VALUES(?,?,?,?,?)", user.id, to, body, img, now).run();
-    await note(to, "Nouveau message de " + user.name);
+    ctx.waitUntil(note(to, "Nouveau message de " + user.name));
     const auto = (await q("SELECT auto FROM v2_sellers WHERE user_id=? AND status='verified'", to).first())?.auto;
     if (auto && !await q("SELECT 1 x FROM v2_messages WHERE from_id=? AND to_id=? AND created_at>?", to, user.id, now - DAY / 2).first())
       await q("INSERT INTO v2_messages(from_id,to_id,body,created_at) VALUES(?,?,?,?)", to, user.id, "🤖 " + auto, now + 1).run();
@@ -249,6 +251,11 @@ async function route(request, env, url) {
     await q("UPDATE v2_sellers SET auto=? WHERE user_id=? AND status='verified'", txt(b.auto, 800), user.id).run();
     return json({ ok: true });
   }
+  if (path === "/api/inbox/thread") {
+    const peer = Number(url.searchParams.get("peer"));
+    await q("UPDATE v2_messages SET seen=1 WHERE to_id=? AND from_id=? AND seen=0", user.id, peer).run();
+    return json({ rows: await all("SELECT *,?2 peer FROM v2_messages WHERE (from_id=?1 AND to_id=?2) OR (from_id=?2 AND to_id=?1) ORDER BY id DESC LIMIT 100", user.id, peer) });
+  }
   if (path === "/api/inbox/push") {
     if (method === "GET") return json({ key: (await vapid(env.DB)).pub });
     const e = txt(b.endpoint, 600);
@@ -259,14 +266,20 @@ async function route(request, env, url) {
   if (path === "/api/inbox/ai" && method === "POST") {
     need(env.AI, "Assistant pas encore activé (liaison AI à ajouter dans Cloudflare).", 503);
     const question = txt(b.question, 600); need(question, "Écris ta question.");
-    const r = await q("INSERT INTO v2_ai VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET n=n+1 RETURNING n", user.id, Math.floor(now / DAY)).first();
+    const r = await q("INSERT INTO v2_ai VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET n=n+1 RETURNING n", user.id, Math.floor((now + 36e5) / DAY)).first();
+    const today = Math.floor((now + 36e5) / DAY);
+    await q("DELETE FROM v2_aichat WHERE day<?", today).run();
+    const past = (await all("SELECT q,a FROM v2_aichat WHERE user_id=? ORDER BY id DESC LIMIT 5", user.id)).reverse();
     need(r.n <= 10, "Limite de 10 questions par jour atteinte.", 429);
     const items = (await catalog()).slice(0, 30).map(p => `${p.name} (${p.price} ${p.currency}, ${p.shop})`).join("; ");
     const sales = await q("SELECT COUNT(*) n,COALESCE(SUM(usd),0) usd,COALESCE(SUM(cdf),0) cdf FROM v2_orders WHERE seller_id=? AND status IN ('paid','done')", user.id).first();
     const mine = (await all("SELECT name,price,currency,qty FROM v2_products WHERE seller_id=? LIMIT 30", user.id)).map(p => `${p.name} (${p.price} ${p.currency}${p.qty ? ", stock " + p.qty : ""})`).join("; ");
     const out = await env.AI.run(env.AI_MODEL || "@cf/google/gemma-4-26b-a4b-it", { max_tokens: 500, chat_template_kwargs: { enable_thinking: false }, messages: [
       { role: "system", content: `Tu es Elsimart AI, assistant commercial à Kinshasa. Réponds en français, brièvement. Tu aides à choisir des produits, rédiger des descriptions et conseiller les vendeurs. N'invente aucun produit ni prix. Catalogue : ${items || "vide"}. Produits de cet utilisateur : ${mine || "aucun"}. Ventes payées de cet utilisateur : ${sales.n} (${sales.usd} USD, ${sales.cdf} CDF).` },
+      ...past.flatMap(x => [{ role: "user", content: x.q }, { role: "assistant", content: x.a }]),
       { role: "user", content: question }] });
+    const reply = out.choices?.[0]?.message?.content || out.response;
+    if (reply) await q("INSERT INTO v2_aichat(user_id,day,q,a) VALUES(?,?,?,?)", user.id, today, question, reply).run();
     return json({ answer: out.choices?.[0]?.message?.content || out.response || "Pas de réponse, réessaie." });
   }
   async function saveProduct(sellerId, old, status) {
@@ -456,7 +469,7 @@ async function route(request, env, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url), path = url.pathname;
     // Page admin servie uniquement à l'adresse secrète (ADMIN_PATH)
     if (path === "/" + (env.ADMIN_PATH || "admin")) return env.ASSETS.fetch(new Request(new URL("/admin", url)));
@@ -465,7 +478,7 @@ export default {
     try {
       need(env.DB, "Base D1 non liée (nom de liaison : DB).", 503);
       await init(env.DB);
-      return await route(request, env, url);
+      return await route(request, env, url, ctx);
     } catch (e) {
       if (e instanceof Bad) return json({ error: e.message }, e.status);
       console.log(e.stack);

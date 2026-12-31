@@ -4,7 +4,7 @@
 <main id="main"><p>Chargement…</p></main>
 <script src="/app.js"></script>
 <script>
-let data, tab = ["msg", "notes", "pay", "ai"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "msg", peer = 0, answer = "";
+let data, tab = ["msg", "notes", "pay", "ai"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "msg", peer = 0;
 const STATUS = { new: "En attente", contacted: "En contact", paid: "Payée", done: "Livrée", cancelled: "Annulée" };
 const nameOf = id => data.names.concat(data.shops).find(x => x.id === id)?.name || (id === data.support ? "Administration" : "Utilisateur");
 const bubble = m => `<div class="bubble ${m.from_id === data.me ? "mine" : ""}">${esc(m.body)}${m.image ? `<a href="/img/${esc(m.image)}" target="_blank"><img src="/img/${esc(m.image)}" alt="Pièce jointe"></a>` : ""}<small>${new Date(m.created_at).toLocaleString("fr-FR")}</small></div>`;
@@ -31,20 +31,39 @@ const views = {
   ai: () => `<div class="ai"><div class="spark">${icon('<path d="M11 5c.8 4.2 2.8 6.2 7 7-4.2.8-6.2 2.8-7 7-.8-4.2-2.8-6.2-7-7 4.2-.8 6.2-2.8 7-7z"/><circle cx="18" cy="5" r="1.8"/>')}</div>
     <h2>Elsimart AI</h2><h3>Votre intelligence commerciale.</h3><p>L'assistant intelligent qui vous aide à vendre, gérer et développer votre activité.</p><hr>
     <div class="quick">${QUICK.map(([d, l, q]) => `<button data-q="${esc(q)}">${icon(d)}<span>${l}</span></button>`).join("")}</div>
-    ${answer ? `<p class="answer">${esc(answer)}</p>` : ""}
+    ${data.chat.map(x => `<p class="answer mine">${esc(x.q)}</p><p class="answer">${esc(x.a)}</p>`).join("")}
     <div class="ask"><textarea id="question" rows="2" maxlength="600" placeholder="Posez votre question à Elsimart AI…"></textarea><button id="ask" aria-label="Envoyer">${icon('<path d="M21 3 3 10.5l7 2.5 2.5 7zM10 13l11-10"/>')}</button></div></div>
     <div class="links"><a href="/vendeur#account">Abonnement</a><a href="#pay">Paiements</a>${data.support ? `<button class="sec" data-peer="${data.support}" data-help>Aide</button>` : ""}</div>
-    <p class="links"><small>10 questions par jour. L'assistant peut se tromper.</small></p>`
+    <p class="links"><small>10 questions par jour. L'assistant se souvient de la journée, puis oublie. Il peut se tromper.</small></p>`
 };
 function fit() { const c = $(".chat"), v = window.visualViewport; if (!c || !v) return; c.style.height = v.height + "px"; c.style.top = v.offsetTop + "px"; const l = $(".msgs"); l.scrollTop = l.scrollHeight; }
 window.visualViewport?.addEventListener("resize", fit); window.visualViewport?.addEventListener("scroll", fit);
 function render() {
-  $("#tabs").innerHTML = [["msg", "Messages"], ["notes", "Notifications"], ["pay", "Paiements"], ["ai", "Assistant"]].map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("");
+  $("#tabs").innerHTML = [["ai", "✦ Assistant"], ["msg", "Messages"], ["notes", "Notifications"], ["pay", "Paiements"]].map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("");
+  document.body.classList.toggle("aimode", tab === "ai");
   $("#main").innerHTML = views[tab]();
   const list = $(".msgs"); document.body.style.overflow = list ? "hidden" : "";
   if (list) { list.scrollTop = list.scrollHeight; fit(); }
 }
 const load = async () => { data = await api("inbox"); render(); };
+async function refresh(force) {
+  const id = peer; if (!id || tab !== "msg" || (document.hidden && !force)) return;
+  const { rows } = await api("inbox/thread?peer=" + id);
+  if (id !== peer || (!force && rows[0]?.id === data.rows.find(m => m.peer === id)?.id)) return;
+  data.rows = rows.concat(data.rows.filter(m => m.peer !== id));
+  const list = $(".msgs"); if (list) { list.innerHTML = rows.slice().reverse().map(bubble).join(""); list.scrollTop = list.scrollHeight; }
+}
+setInterval(() => refresh().catch(() => {}), 6000);
+async function send() {
+  const box = $("#body"), input = $("#file"), text = box.value.trim(), f = input.files[0], to = peer;
+  if (!text && !f) return;
+  box.value = ""; input.value = ""; input.parentNode.firstChild.textContent = "+"; box.focus();
+  const list = $(".msgs"); list.insertAdjacentHTML("beforeend", `<div class="bubble mine sending">${esc(text || "Photo")}<small>Envoi…</small></div>`); list.scrollTop = list.scrollHeight;
+  const temp = list.lastElementChild;
+  try { await api("inbox/send", "POST", { to, body: text, image: f && await compress(f) }); }
+  catch (e) { temp.remove(); box.value = text; throw e; }
+  await refresh(true);
+}
 const post = async (path, body) => { const r = await api("inbox/" + path, "POST", body); await load(); return r; };
 async function openChat(id) { peer = id; await post("seen", { peer: id }); }
 async function alerts() {
@@ -61,13 +80,13 @@ document.addEventListener("click", e => run(async () => {
   if (t.dataset.tab) { tab = t.dataset.tab; peer = 0; render(); if (tab === "notes") await api("inbox/seen", "POST", {}); }
   else if (t.dataset.peer) { if ("help" in t.dataset) tab = "msg"; await openChat(+t.dataset.peer); }
   else if (t.dataset.pay) { await post("pay", { id: +t.dataset.pay, reference: $("#ref" + t.dataset.pay).value }); toast("Envoyé. Le vendeur va vérifier."); }
-  else if (t.id === "back") { peer = 0; render(); }
+  else if (t.id === "back") { peer = 0; await load(); }
   else if (t.id === "alerts") await alerts();
   else if (t.id === "numbers") { await post("numbers", { mpesa: $("#mpesa").value, airtel: $("#airtel").value, orange: $("#orange").value }); toast("Enregistré."); }
   else if (t.dataset.q) { $("#question").value = t.dataset.q; $("#question").focus(); }
   else if (t.id === "saveAuto") { await post("auto", { auto: $("#auto").value }); toast("Enregistré."); }
-  else if (t.id === "send") { t.disabled = true; const f = $("#file").files[0]; try { await post("send", { to: peer, body: $("#body").value, image: f && await compress(f) }); } finally { t.disabled = false; } }
-  else if (t.id === "ask") { t.disabled = true; try { answer = (await api("inbox/ai", "POST", { question: $("#question").value })).answer; render(); } finally { t.disabled = false; } }
+  else if (t.id === "send") await send();
+  else if (t.id === "ask") { t.disabled = true; try { await post("ai", { question: $("#question").value }); } finally { t.disabled = false; } }
 }));
 run(async () => { const { user } = await start(); if (!user) return $("#main").innerHTML = "<p>Connecte-toi avec l'icône en haut.</p>"; await load(); if (tab === "notes") await api("inbox/seen", "POST", {}); });
 </script></body></html>
