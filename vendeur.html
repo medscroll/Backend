@@ -28,7 +28,7 @@ const views = {
     return `<div class="hero shophead">${s.image ? `<img src="/img/${esc(s.image)}" alt="">` : ""}<div><h1>${esc(s.shop)}</h1><p>Voici un aperçu de ton activité.</p><label class="btn">${s.image ? "Changer la photo" : "Ajouter la photo de la boutique"}<input id="heroimg" type="file" accept="image/*" hidden></label></div></div>
     <div class="stats">${card("Encaissé", total(paid()))}${card("Commandes", data.orders.length, trend)}${card("Clients", data.customers.length)}${card("À relancer", data.reminders.filter(r => !r.done).length)}</div>
     <div class="card"><h3>Commandes, 30 derniers jours (pic : ${Math.max(...pts)})</h3><svg class="chart" viewBox="0 0 290 100" preserveAspectRatio="none"><polyline points="${pts.map((v, i) => `${i * 10},${98 - v / max * 94}`).join(" ")}"/></svg></div>
-    <div class="card actions"><h3>Actions rapides</h3><button data-tab="products">Ajouter un produit</button><button data-a="promo">Créer une promotion</button><button data-a="share">Partager ma boutique</button><button data-tab="reports">Voir mes statistiques</button></div>
+    <div class="card actions"><h3>Actions rapides</h3><button data-tab="products">Ajouter un produit</button><button data-a="promo">Créer une promotion</button><button data-a="share">Partager ma boutique</button><a class="btn" href="/inbox#pay">Mes numéros de paiement</a><button data-tab="reports">Voir mes statistiques</button></div>
     <div class="card"><h3>Dernières commandes</h3>${data.orders.slice(0, 4).map(o => `<p>${esc(o.client)} · ${sums(o.usd, o.cdf)} <span class="tag">${STATUS[o.status]}</span></p>`).join("") || "<p>Aucune commande.</p>"}</div>
     <div class="card"><h3>Performance : ${checks.filter(c => c[1]).length * 25}%</h3>${checks.map(([t, v]) => `<div>${v ? "✅" : "⬜"} ${t}</div>`).join("")}</div>
     <div class="card"><h3>Conseils</h3><p>Meilleures ventes : ${best(top)}</p><p>Clients fidèles : ${best(loyal)}</p><p>Produits jamais commandés : ${data.products.filter(p => !top[p.name]).length}</p></div>`;
@@ -103,7 +103,11 @@ const actions = {
   done: id => send("reminders/" + id, "PATCH", {}),
   pay: () => send("payment", "POST", { operator: val("op"), reference: val("ref") }, "Paiement signalé"),
   profile: async () => { const f = $("#simg").files[0]; await send("profile", "POST", { ...profile(), shop_image: f ? await compress(f, 600) : "" }); },
-  share() { location.href = "https://wa.me/?text=" + encodeURIComponent(`Visite ma boutique ${data.seller.shop} : ${location.origin}/?s=${data.seller.user_id}`); },
+  async share() {
+    const url = `${location.origin}/?s=${data.seller.user_id}`, text = `Découvrez la boutique ${title(data.seller.shop)} sur Elsimart :`;
+    if (!navigator.share) return void (location.href = "https://wa.me/?text=" + encodeURIComponent(text + " " + url));
+    try { await navigator.share({ title: title(data.seller.shop), text, url }); } catch (e) { if (e.name !== "AbortError") throw e; }
+  },
   async promo() { const offer = await ask("Ton offre ? (ex. -10 % sur les parfums)", ""); if (offer) location.href = "https://wa.me/?text=" + encodeURIComponent(`🔥 ${data.seller.shop} : ${offer}\n${location.origin}/?s=${data.seller.user_id}`); },
   csv() {
     const cell = v => '"' + String(v).replace(/^([=+\-@])/, "'$1").replace(/"/g, '""') + '"';

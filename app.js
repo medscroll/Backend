@@ -19,6 +19,10 @@ const sums = (usd, cdf) => [usd ? money(usd, "USD") : "", cdf ? money(cdf, "CDF"
 const day = ms => new Date(ms).toLocaleDateString("fr-FR");
 const currencies = (sel = "USD") => ["USD", "CDF"].map(c => `<option value="${c}" ${c === sel ? "selected" : ""}>${c === "USD" ? "Dollars ($)" : "Francs (FC)"}</option>`).join("");
 
+// Majuscule aux mots importants, pas aux prépositions ni aux articles
+const SMALL = /^(de|du|des|la|le|les|et|à|au|aux|en|chez|pour|par|sur|of|the|and)$/i;
+const title = s => String(s ?? "").trim().split(/\s+/).map((w, i) => i && SMALL.test(w) ? w.toLowerCase() : w === w.toUpperCase() || w === w.toLowerCase() ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w).join(" ");
+
 // Réduit la photo sur le téléphone avant l'envoi (économise la base gratuite)
 async function compress(file, max = 700, limit = 120000) {
   const img = await createImageBitmap(file);
@@ -51,7 +55,7 @@ async function start(pre) {
     count(); setInterval(count, 90000);
   }
   if (user) {
-    box.innerHTML = `<b>${esc(user.name)}</b><label class="pick">Changer ma photo<input type="file" accept="image/*" hidden></label><button class="sec" id="out">Se déconnecter</button>`;
+    box.innerHTML = `<b>${esc(user.name)}</b><a href="/inbox#msg">Messages</a><a href="/inbox#notes">Notifications</a><a href="/inbox#pay">Paiements</a><label class="pick">Changer ma photo<input type="file" accept="image/*" hidden></label><button class="sec" id="out">Se déconnecter</button>`;
     $("#out").onclick = () => run(async () => { await (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription())?.unsubscribe(); await api("auth/logout", "POST", {}); location.reload(); });
     box.querySelector("input").onchange = e => run(async () => { const f = e.target.files[0]; if (!f) return; const d = await compress(f, 160, 30000); store.set("avatar", d); avatar(d); });
   } else if (config.clientId) {

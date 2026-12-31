@@ -4,7 +4,7 @@
 <main id="main"><p>Chargement…</p></main>
 <script src="/app.js"></script>
 <script>
-let data, tab = "msg", peer = 0, answer = "";
+let data, tab = ["msg", "notes", "pay", "ai"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "msg", peer = 0, answer = "";
 const STATUS = { new: "En attente", contacted: "En contact", paid: "Payée", done: "Livrée", cancelled: "Annulée" };
 const nameOf = id => data.names.concat(data.shops).find(x => x.id === id)?.name || (id === data.support ? "Administration" : "Utilisateur");
 const bubble = m => `<div class="bubble ${m.from_id === data.me ? "mine" : ""}">${esc(m.body)}${m.image ? `<a href="/img/${esc(m.image)}" target="_blank"><img src="/img/${esc(m.image)}" alt="Pièce jointe"></a>` : ""}<small>${new Date(m.created_at).toLocaleString("fr-FR")}</small></div>`;
@@ -41,6 +41,7 @@ async function alerts() {
   const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)) });
   await api("inbox/push", "POST", { endpoint: sub.endpoint }); toast("Alertes activées.");
 }
+addEventListener("hashchange", () => location.reload());
 document.addEventListener("change", e => { if (e.target.id === "new" && e.target.value) run(() => openChat(+e.target.value)); });
 document.addEventListener("click", e => run(async () => {
   const t = e.target.closest("[data-tab],[data-peer],[data-pay],button"); if (!t || !data) return;
@@ -53,5 +54,5 @@ document.addEventListener("click", e => run(async () => {
   else if (t.id === "send") { t.disabled = true; const f = $("#file").files[0]; try { await post("send", { to: peer, body: $("#body").value, image: f && await compress(f) }); } finally { t.disabled = false; } }
   else if (t.id === "ask") { t.disabled = true; try { answer = (await api("inbox/ai", "POST", { question: $("#question").value })).answer; render(); } finally { t.disabled = false; } }
 }));
-run(async () => { const { user } = await start(); if (!user) return $("#main").innerHTML = "<p>Connecte-toi avec l'icône en haut.</p>"; await load(); });
+run(async () => { const { user } = await start(); if (!user) return $("#main").innerHTML = "<p>Connecte-toi avec l'icône en haut.</p>"; await load(); if (tab === "notes") await api("inbox/seen", "POST", {}); });
 </script></body></html>
