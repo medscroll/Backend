@@ -45,9 +45,14 @@ async function start(pre) {
   const box = $("#auth");
   if (!box.closest(".acc")) { const d = document.createElement("details"); d.className = "acc"; d.innerHTML = `<summary aria-label="Mon compte"></summary>`; box.before(d); d.append(box); }
   avatar(store.get("avatar"));
+  if (user && !$(".bell")) {
+    box.closest(".acc").insertAdjacentHTML("beforebegin", `<a class="bell" href="/inbox" aria-label="Messages et notifications">🔔<i hidden></i></a>`);
+    const count = () => document.hidden || api("inbox/count").then(({ n }) => { const i = $(".bell i"); i.hidden = !n; i.textContent = n > 99 ? "99+" : n; }).catch(() => {});
+    count(); setInterval(count, 90000);
+  }
   if (user) {
     box.innerHTML = `<b>${esc(user.name)}</b><label class="pick">Changer ma photo<input type="file" accept="image/*" hidden></label><button class="sec" id="out">Se déconnecter</button>`;
-    $("#out").onclick = () => run(async () => { await api("auth/logout", "POST", {}); location.reload(); });
+    $("#out").onclick = () => run(async () => { await (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription())?.unsubscribe(); await api("auth/logout", "POST", {}); location.reload(); });
     box.querySelector("input").onchange = e => run(async () => { const f = e.target.files[0]; if (!f) return; const d = await compress(f, 160, 30000); store.set("avatar", d); avatar(d); });
   } else if (config.clientId) {
     const s = document.createElement("script");

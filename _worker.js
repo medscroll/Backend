@@ -16,6 +16,14 @@ const SCHEMA = [
   T("reminders", `${ID}, seller_id INTEGER NOT NULL, client TEXT NOT NULL, note TEXT DEFAULT '', due TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0`),
   T("reviews", "seller_id INTEGER NOT NULL, user_id INTEGER NOT NULL, stars INTEGER NOT NULL, comment TEXT DEFAULT '', created_at INTEGER NOT NULL, PRIMARY KEY(seller_id,user_id)"),
   T("settings", "key TEXT PRIMARY KEY, value TEXT NOT NULL"),
+  T("messages", `${ID}, from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, body TEXT DEFAULT '', image TEXT DEFAULT '', seen INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL`),
+  T("notes", `${ID}, user_id INTEGER NOT NULL, text TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL`),
+  T("push", "endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL"),
+  T("vapid", "id INTEGER PRIMARY KEY, pub TEXT NOT NULL, key TEXT NOT NULL"),
+  T("ai", "user_id INTEGER NOT NULL, day INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(user_id,day)"),
+  "CREATE INDEX IF NOT EXISTS v2_messages_to ON v2_messages(to_id,seen)",
+  "CREATE INDEX IF NOT EXISTS v2_messages_from ON v2_messages(from_id)",
+  "CREATE INDEX IF NOT EXISTS v2_notes_user ON v2_notes(user_id,seen)",
   "CREATE INDEX IF NOT EXISTS v2_orders_seller ON v2_orders(seller_id)",
   "CREATE INDEX IF NOT EXISTS v2_orders_ip ON v2_orders(ip, created_at)",
   "CREATE INDEX IF NOT EXISTS v2_products_status ON v2_products(status,id)",
@@ -23,7 +31,7 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS v2_customers_seller ON v2_customers(seller_id, name)"
 ];
 let ready, jwks, jwksAt = 0;
-const init = db => ready ||= db.batch(SCHEMA.map(s => db.prepare(s))).then(() => Promise.all(["v2_products ADD COLUMN category", "v2_sellers ADD COLUMN image", "v2_products ADD COLUMN old_price", "v2_products ADD COLUMN photos"].map(c => db.prepare(`ALTER TABLE ${c} TEXT DEFAULT ''`).run().catch(() => {})))).catch(e => { ready = null; throw e; });
+const init = db => ready ||= db.batch(SCHEMA.map(s => db.prepare(s))).then(() => Promise.all(["v2_products ADD COLUMN category", "v2_sellers ADD COLUMN image", "v2_products ADD COLUMN old_price", "v2_products ADD COLUMN photos", "v2_sellers ADD COLUMN pay", "v2_orders ADD COLUMN pay_ref"].map(c => db.prepare(`ALTER TABLE ${c} TEXT DEFAULT ''`).run().catch(() => {})))).catch(e => { ready = null; throw e; });
 
 class Bad extends Error { constructor(m, status = 400) { super(m); this.status = status; } }
 const need = (ok, message, status) => { if (!ok) throw new Bad(message, status); };
@@ -60,6 +68,34 @@ async function googleUser(credential, clientId) {
     const ok = c.aud === clientId && ["accounts.google.com", "https://accounts.google.com"].includes(c.iss) && c.exp * 1000 > Date.now() && c.email_verified;
     return ok ? c : null;
   } catch { return null; }
+}
+
+const enc = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const str = s => enc(new TextEncoder().encode(s));
+async function vapid(db) {
+  const get = () => db.prepare("SELECT pub,key FROM v2_vapid WHERE id=1").first();
+  let v = await get();
+  if (!v) {
+    const k = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
+    await db.prepare("INSERT OR IGNORE INTO v2_vapid VALUES(1,?,?)").bind(enc(await crypto.subtle.exportKey("raw", k.publicKey)), JSON.stringify(await crypto.subtle.exportKey("jwk", k.privateKey))).run();
+    v = await get();
+  }
+  return v;
+}
+async function notify(db, uid, text) {
+  if (!uid) return;
+  try {
+    await db.prepare("INSERT INTO v2_notes(user_id,text,created_at) VALUES(?,?,?)").bind(uid, text.slice(0, 200), Date.now()).run();
+    const subs = (await db.prepare("SELECT endpoint FROM v2_push WHERE user_id=? LIMIT 5").bind(uid).all()).results;
+    if (!subs.length) return;
+    const v = await vapid(db), key = await crypto.subtle.importKey("jwk", JSON.parse(v.key), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+    await Promise.allSettled(subs.map(async ({ endpoint }) => {
+      const data = str('{"typ":"JWT","alg":"ES256"}') + "." + str(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 3600, sub: "mailto:eldradorm@gmail.com" }));
+      const sig = enc(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(data)));
+      const r = await fetch(endpoint, { method: "POST", headers: { TTL: "86400", Urgency: "high", Authorization: `vapid t=${data}.${sig}, k=${v.pub}` } });
+      if (r.status === 404 || r.status === 410) await db.prepare("DELETE FROM v2_push WHERE endpoint=?").bind(endpoint).run();
+    }));
+  } catch (e) { console.log(e.stack); }
 }
 
 async function route(request, env, url) {
@@ -137,6 +173,7 @@ async function route(request, env, url) {
     await q("INSERT INTO v2_customers(seller_id,name,phone) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM v2_customers WHERE seller_id=? AND name=? AND phone=?)", shop.seller_id, client, tel, shop.seller_id, client, tel).run();
     const money = (n, c) => n + (c === "USD" ? " $" : " FC");
     const message = [`Bonjour ${shop.shop}, je souhaite commander (réf. ${ref}) :`, ...lines.map(l => `- ${l.qty} × ${l.name} (${money(l.price, l.currency)} l'unité)`), "Total : " + Object.entries(total).filter(([, n]) => n).map(([c, n]) => money(Math.round(n * 100) / 100, c)).join(" + "), "Nom : " + client].join("\n");
+    await notify(env.DB, shop.seller_id, `Nouvelle commande ${ref} de ${client}`);
     return json({ ref, whatsapp: `https://wa.me/${shop.whatsapp}?text=${encodeURIComponent(message)}` });
   }
 
@@ -155,6 +192,75 @@ async function route(request, env, url) {
 
   const image = async (data, max) => { const key = random(16); await q("INSERT INTO v2_images VALUES(?,?)", key, jpegData(data, max)).run(); return key; };
   const dropImage = key => key ? q("DELETE FROM v2_images WHERE key=?", key).run() : null;
+  const admins = async () => adminEmails.length ? all(`SELECT id FROM v2_users WHERE lower(email) IN (${adminEmails.map(() => "?")})`, ...adminEmails) : [];
+  const note = (uid, text) => notify(env.DB, uid, text);
+
+  if (path === "/api/inbox/count") return json({ n: (await q("SELECT (SELECT COUNT(*) FROM v2_messages WHERE to_id=?1 AND seen=0)+(SELECT COUNT(*) FROM v2_notes WHERE user_id=?1 AND seen=0) n", user.id).first()).n });
+  if (path === "/api/inbox/last") return json({ text: (await q("SELECT text FROM v2_notes WHERE user_id=? ORDER BY id DESC LIMIT 1", user.id).first())?.text || "" });
+  if (path === "/api/inbox" && method === "GET") {
+    const s = await q("SELECT status,paid_until,pay FROM v2_sellers WHERE user_id=?", user.id).first();
+    if (s?.status === "verified" && s.paid_until > now && s.paid_until < now + 3 * DAY && !await q("SELECT 1 x FROM v2_notes WHERE user_id=? AND created_at>? AND text LIKE 'Ton abonnement expire%'", user.id, now - DAY).first()) await note(user.id, "Ton abonnement expire bientôt. Pense à le renouveler.");
+    const rows = await all("SELECT m.*,CASE WHEN m.from_id=?1 THEN m.to_id ELSE m.from_id END peer FROM v2_messages m WHERE m.from_id=?1 OR m.to_id=?1 ORDER BY m.id DESC LIMIT 300", user.id);
+    const ids = [...new Set(rows.map(r => r.peer))].slice(0, 50);
+    const names = ids.length ? await all(`SELECT u.id,COALESCE(s.shop,u.name) name FROM v2_users u LEFT JOIN v2_sellers s ON s.user_id=u.id WHERE u.id IN (${ids.map(() => "?")})`, ...ids) : [];
+    return json({
+      me: user.id, rows, names, seller: s?.status === "verified" ? { pay: s.pay || "{}" } : null,
+      support: (await admins()).find(a => a.id !== user.id)?.id || 0,
+      shops: await all("SELECT user_id id,shop name FROM v2_sellers WHERE status='verified' AND paid_until>? AND user_id!=? ORDER BY shop LIMIT 100", now, user.id),
+      notes: await all("SELECT text,seen,created_at FROM v2_notes WHERE user_id=? ORDER BY id DESC LIMIT 30", user.id),
+      orders: await all("SELECT o.id,o.ref,o.usd,o.cdf,o.status,o.pay_ref,o.seller_id,s.shop,s.pay FROM v2_orders o JOIN v2_sellers s ON s.user_id=o.seller_id WHERE o.buyer_id=? ORDER BY o.id DESC LIMIT 30", user.id)
+    });
+  }
+  if (path === "/api/inbox/seen" && method === "POST") {
+    if (b.peer) await q("UPDATE v2_messages SET seen=1 WHERE to_id=? AND from_id=?", user.id, +b.peer).run();
+    else await q("UPDATE v2_notes SET seen=1 WHERE user_id=?", user.id).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/inbox/send" && method === "POST") {
+    const to = +b.to, body = txt(b.body, 1000);
+    need(to && to !== user.id && (body || b.image), "Message vide.");
+    const ok = user.admin || (await admins()).some(a => a.id === to) || await q("SELECT 1 x FROM v2_sellers WHERE user_id=?1 AND status='verified' UNION SELECT 1 FROM v2_messages WHERE from_id=?1 AND to_id=?2 UNION SELECT 1 FROM v2_orders WHERE buyer_id=?1 AND seller_id=?2", to, user.id).first();
+    need(ok, "Destinataire non autorisé.", 403);
+    need((await q("SELECT COUNT(*) n FROM v2_messages WHERE from_id=? AND created_at>?", user.id, now - 6e4).first()).n < 15, "Doucement : réessaie dans une minute.", 429);
+    const img = b.image ? await image(b.image, 200000) : "";
+    await q("INSERT INTO v2_messages(from_id,to_id,body,image,created_at) VALUES(?,?,?,?,?)", user.id, to, body, img, now).run();
+    await note(to, "Nouveau message de " + user.name);
+    return json({ ok: true });
+  }
+  if (path === "/api/inbox/pay" && method === "POST") {
+    const reference = txt(b.reference, 80);
+    need(reference.length >= 4, "Indique la référence de la transaction.");
+    const o = await q("SELECT id,ref,seller_id FROM v2_orders WHERE id=? AND buyer_id=? AND status IN ('new','contacted')", +b.id, user.id).first();
+    need(o, "Commande introuvable ou déjà traitée.", 409);
+    await q("UPDATE v2_orders SET pay_ref=? WHERE id=?", reference, o.id).run();
+    const text = `Paiement à vérifier, commande ${o.ref}, référence ${reference}`;
+    if (o.seller_id !== user.id) await q("INSERT INTO v2_messages(from_id,to_id,body,created_at) VALUES(?,?,?,?)", user.id, o.seller_id, text, now).run();
+    await note(o.seller_id, text);
+    return json({ ok: true });
+  }
+  if (path === "/api/inbox/numbers" && method === "POST") {
+    await q("UPDATE v2_sellers SET pay=? WHERE user_id=? AND status='verified'", JSON.stringify({ "M-Pesa": txt(b.mpesa, 20), "Airtel Money": txt(b.airtel, 20), "Orange Money": txt(b.orange, 20) }), user.id).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/inbox/push") {
+    if (method === "GET") return json({ key: (await vapid(env.DB)).pub });
+    const e = txt(b.endpoint, 600);
+    need(/^https:\/\/(fcm\.googleapis\.com|[\w.-]+\.push\.apple\.com|updates\.push\.services\.mozilla\.com|[\w.-]+\.notify\.windows\.com)\//.test(e), "Alertes non prises en charge sur ce navigateur.");
+    await q("INSERT INTO v2_push VALUES(?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id", e, user.id).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/inbox/ai" && method === "POST") {
+    need(env.AI, "Assistant pas encore activé (liaison AI à ajouter dans Cloudflare).", 503);
+    const question = txt(b.question, 600); need(question, "Écris ta question.");
+    const r = await q("INSERT INTO v2_ai VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET n=n+1 RETURNING n", user.id, Math.floor(now / DAY)).first();
+    need(r.n <= 10, "Limite de 10 questions par jour atteinte.", 429);
+    const items = (await catalog()).slice(0, 30).map(p => `${p.name} (${p.price} ${p.currency}, ${p.shop})`).join("; ");
+    const sales = await q("SELECT COUNT(*) n,COALESCE(SUM(usd),0) usd,COALESCE(SUM(cdf),0) cdf FROM v2_orders WHERE seller_id=? AND status IN ('paid','done')", user.id).first();
+    const out = await env.AI.run(env.AI_MODEL || "@cf/meta/llama-3.1-8b-instruct-fp8", { max_tokens: 300, messages: [
+      { role: "system", content: `Tu es Elsimart AI, assistant commercial à Kinshasa. Réponds en français, brièvement. Tu aides à choisir des produits, rédiger des descriptions et conseiller les vendeurs. N'invente aucun produit ni prix. Catalogue : ${items || "vide"}. Ventes payées de cet utilisateur : ${sales.n} (${sales.usd} USD, ${sales.cdf} CDF).` },
+      { role: "user", content: question }] });
+    return json({ answer: out.response || "Pas de réponse, réessaie." });
+  }
   async function saveProduct(sellerId, old, status) {
     const name = txt(b.name, 100), description = txt(b.description, 1000), price = amount(b.price), cur = currency(b.currency), category = txt(b.category, 30);
     need(category, "Choisis une catégorie.");
@@ -213,6 +319,7 @@ async function route(request, env, url) {
       const approve = b.action === "approve", m = approve ? months() : 0;
       const r = await q("UPDATE v2_payments SET status=?,months=? WHERE id=? AND status='pending'", approve ? "approved" : "rejected", m, +b.id).run();
       if (approve && r.meta.changes) await extend(p.user_id, m);
+      if (r.meta.changes) await note(p.user_id, approve ? "Abonnement activé. Merci !" : "Paiement d'abonnement refusé. Vérifie la référence.");
       return json({ ok: true });
     }
     if (path === "/api/admin/review") {
@@ -281,6 +388,7 @@ async function route(request, env, url) {
     need(reference.length >= 4, "Indique la référence de la transaction.");
     need(!await q("SELECT 1 x FROM v2_payments WHERE user_id=? AND status='pending'", me).first(), "Un paiement est déjà en attente.", 409);
     await q("INSERT INTO v2_payments(user_id,operator,reference,created_at) VALUES(?,?,?,?)", me, txt(b.operator, 30), reference, now).run();
+    for (const a of await admins()) await note(a.id, `Abonnement à vérifier : ${seller.shop}`);
     return json({ ok: true });
   }
   const m = path.match(/^\/api\/seller\/(products|orders|customers|reminders)(?:\/(\d+))?$/);
@@ -303,6 +411,7 @@ async function route(request, env, url) {
   } else if (kind === "orders" && method === "PATCH") {
     need(own && ["new", "contacted", "paid", "done", "cancelled"].includes(b.status), "Statut invalide.");
     await q("UPDATE v2_orders SET status=? WHERE id=?", b.status, id).run();
+    if (b.status !== own.status) await note(own.buyer_id, `Commande ${own.ref} : ${({ new: "nouvelle", contacted: "vendeur en contact", paid: "paiement confirmé", done: "livrée", cancelled: "annulée" })[b.status]}`);
   } else if (kind === "orders" && method === "POST") {
     const client = txt(b.client, 60), label = txt(b.label, 100) || "Vente", price = amount(b.amount), cur = currency(b.currency);
     need(client, "Nom du client requis.");

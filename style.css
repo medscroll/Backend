@@ -83,3 +83,6 @@ footer.site a.terms{justify-content:center;border-top:1px solid #ffffff1f;paddin
 .legal section.card:nth-of-type(3n){background:radial-gradient(circle at 90% 10%,#1767ff,#071a45 65%);color:#fff}.legal section.card:nth-of-type(3n) :is(h2,strong){color:#fff}
 .legal section.card:nth-of-type(3n+2){background:linear-gradient(135deg,#dff6ff,#fff 70%);border-left-color:#0891b2}.legal section.card:nth-of-type(3n+2) h2{color:#0e7490}
 html[data-theme=dark] .legal section.card:not(:nth-of-type(3n)){background:linear-gradient(135deg,#1b2b55,#131c33 70%);color:#e8eefc}html[data-theme=dark] .legal section.card :is(h2,strong){color:#9cc0ff}
+
+.bell{position:relative;font-size:20px;text-decoration:none;padding:4px}.bell i{position:absolute;top:-2px;right:-4px;background:#e11d48;color:#fff;border-radius:10px;font:700 11px/16px sans-serif;padding:0 5px}.bell i[hidden]{display:none}
+.bubble{max-width:82%;width:fit-content;margin:8px 0;padding:10px 14px;border-radius:14px;background:#8883;overflow-wrap:anywhere;white-space:pre-wrap}.bubble.mine{margin-left:auto;background:#1767ff;color:#fff}.bubble img{display:block;max-width:200px}.bubble small{display:block;opacity:.7}.answer{white-space:pre-wrap}

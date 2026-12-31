@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Messages · Elsimart</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/m-a.json"><meta name="theme-color" content="#040f2e"></head>
+<body><header class="top"><a class="brand" href="/">Elsimart</a><div id="auth"></div><nav id="tabs"></nav></header>
+<main id="main"><p>Chargement…</p></main>
+<script src="/app.js"></script>
+<script>
+let data, tab = "msg", peer = 0, answer = "";
+const STATUS = { new: "En attente", contacted: "En contact", paid: "Payée", done: "Livrée", cancelled: "Annulée" };
+const nameOf = id => data.names.concat(data.shops).find(x => x.id === id)?.name || (id === data.support ? "Administration" : "Utilisateur");
+const bubble = m => `<div class="bubble ${m.from_id === data.me ? "mine" : ""}">${esc(m.body)}${m.image ? `<a href="/img/${esc(m.image)}" target="_blank"><img src="/img/${esc(m.image)}" alt="Pièce jointe"></a>` : ""}<small>${new Date(m.created_at).toLocaleString("fr-FR")}</small></div>`;
+const views = {
+  msg() {
+    if (peer) return `<button class="sec" id="back">← Boîte de réception</button><h2>${esc(nameOf(peer))}</h2>${data.rows.filter(m => m.peer === peer).reverse().map(bubble).join("")}
+      <div class="card"><textarea id="body" maxlength="1000" placeholder="Ton message"></textarea><input id="file" type="file" accept="image/*"><button id="send">Envoyer</button></div>`;
+    const seen = new Set(), list = data.rows.filter(m => !seen.has(m.peer) && seen.add(m.peer));
+    return `<select id="new"><option value="">Écrire à une boutique…</option>${data.shops.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
+      ${data.support ? `<button class="sec" data-peer="${data.support}">Contacter l'administration</button>` : ""}
+      ${list.map(m => { const n = data.rows.filter(x => x.peer === m.peer && x.to_id === data.me && !x.seen).length; return `<div class="card" data-peer="${m.peer}"><b>${esc(nameOf(m.peer))}</b> ${n ? `<span class="tag">${n} non lu(s)</span>` : ""}<p>${esc(m.body || "Photo")}</p></div>`; }).join("") || "<p>Aucun message.</p>"}`;
+  },
+  notes: () => `<button id="alerts">Activer les alertes sur ce téléphone</button>${data.notes.map(n => `<div class="card">${n.seen ? "" : "🔵 "}${esc(n.text)}<br><small>${new Date(n.created_at).toLocaleString("fr-FR")}</small></div>`).join("") || "<p>Aucune notification.</p>"}`,
+  pay() {
+    const s = data.seller && JSON.parse(data.seller.pay);
+    return (s ? `<div class="card"><h3>Mes numéros pour recevoir l'argent</h3>${[["mpesa", "M-Pesa"], ["airtel", "Airtel Money"], ["orange", "Orange Money"]].map(([k, l]) => `<label for="${k}">${l}</label><input id="${k}" inputmode="tel" value="${esc(s[l] || "")}">`).join("")}<button id="numbers">Enregistrer</button></div>` : "") +
+      `<h2>Mes achats</h2>` + (data.orders.map(o => { const nums = Object.entries(JSON.parse(o.pay || "{}")).filter(x => x[1]), open = ["new", "contacted"].includes(o.status);
+        return `<div class="card"><b>${esc(o.ref)} · ${esc(o.shop)}</b><div class="price">${sums(o.usd, o.cdf)}</div><span class="tag">${open && o.pay_ref ? "Paiement en attente" : STATUS[o.status]}</span>
+        ${open ? `<p>${nums.map(([l, v]) => `${l} : <b>${esc(v)}</b>`).join("<br>") || "Ce vendeur n'a pas encore ajouté de numéro."}</p>${nums.length ? `<small>Envoie le montant au vendeur, puis colle la référence du SMS.</small><input id="ref${o.id}" maxlength="80" value="${esc(o.pay_ref)}" placeholder="Référence"><button data-pay="${o.id}">J'ai payé</button>` : ""}` : ""}</div>`; }).join("") || "<p>Aucun achat.</p>");
+  },
+  ai: () => `<div class="card"><h3>Elsimart AI</h3><textarea id="question" maxlength="600" placeholder="Ex. : rédige la description d'un maillot"></textarea><button id="ask">Demander</button><p class="answer">${esc(answer)}</p><small>10 questions par jour. L'assistant peut se tromper.</small></div>`
+};
+function render() {
+  $("#tabs").innerHTML = [["msg", "Messages"], ["notes", "Notifications"], ["pay", "Paiements"], ["ai", "Assistant"]].map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("");
+  $("#main").innerHTML = views[tab]();
+}
+const load = async () => { data = await api("inbox"); render(); };
+const post = async (path, body) => { const r = await api("inbox/" + path, "POST", body); await load(); return r; };
+async function openChat(id) { peer = id; await post("seen", { peer: id }); }
+async function alerts() {
+  if (!window.PushManager) throw new Error("Sur iPhone, installe d'abord l'app sur l'écran d'accueil.");
+  if (await Notification.requestPermission() !== "granted") throw new Error("Notifications refusées dans le navigateur.");
+  const { key } = await api("inbox/push"), reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)) });
+  await api("inbox/push", "POST", { endpoint: sub.endpoint }); toast("Alertes activées.");
+}
+document.addEventListener("change", e => { if (e.target.id === "new" && e.target.value) run(() => openChat(+e.target.value)); });
+document.addEventListener("click", e => run(async () => {
+  const t = e.target.closest("[data-tab],[data-peer],[data-pay],button"); if (!t || !data) return;
+  if (t.dataset.tab) { tab = t.dataset.tab; peer = 0; render(); if (tab === "notes") await api("inbox/seen", "POST", {}); }
+  else if (t.dataset.peer) await openChat(+t.dataset.peer);
+  else if (t.dataset.pay) { await post("pay", { id: +t.dataset.pay, reference: $("#ref" + t.dataset.pay).value }); toast("Envoyé. Le vendeur va vérifier."); }
+  else if (t.id === "back") { peer = 0; render(); }
+  else if (t.id === "alerts") await alerts();
+  else if (t.id === "numbers") { await post("numbers", { mpesa: $("#mpesa").value, airtel: $("#airtel").value, orange: $("#orange").value }); toast("Enregistré."); }
+  else if (t.id === "send") { t.disabled = true; const f = $("#file").files[0]; try { await post("send", { to: peer, body: $("#body").value, image: f && await compress(f) }); } finally { t.disabled = false; } }
+  else if (t.id === "ask") { t.disabled = true; try { answer = (await api("inbox/ai", "POST", { question: $("#question").value })).answer; render(); } finally { t.disabled = false; } }
+}));
+run(async () => { const { user } = await start(); if (!user) return $("#main").innerHTML = "<p>Connecte-toi avec l'icône en haut.</p>"; await load(); });
+</script></body></html>
