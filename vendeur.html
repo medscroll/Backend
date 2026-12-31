@@ -1,10 +1,8 @@
 <!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Espace vendeur</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/m-v.json"><link rel="apple-touch-icon" href="/icon-v192.png"><meta name="theme-color" content="#040f2e"></head>
-<body class="dash">
-<header><a class="brand" href="/">← Boutiques</a><div id="auth"></div></header>
-<nav class="tabs" id="tabs"></nav>
+<body>
+<header class="top"><a class="brand" href="/">Elsimart</a><details class="acc"><summary aria-label="Mon compte"></summary><div id="auth"></div></details><nav id="tabs"></nav></header>
 <main id="main"><p>Chargement…</p></main>
-<footer><a href="/legal">Confidentialité et conditions</a><div class="contacts"></div></footer>
 <script src="/app.js"></script>
 <script>
 let data, tab = "home", editing = null;
@@ -27,7 +25,7 @@ const views = {
     const best = t => Object.entries(t).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n, q]) => `${esc(n)} (${q})`).join(", ") || "pas encore de données";
     const checks = [["Abonnement actif", s.paid_until > now], ["Ville renseignée", s.city], ["5 produits en ligne", data.products.filter(p => p.status === "approved").length >= 5], ["Première vente payée", paid().length]];
     const card = (t, v, n = "") => `<div class="card">${t}<b>${v}</b><small>${n}</small></div>`;
-    return `<div class="hero"><h1>Bonjour, ${esc(s.shop)} 👋</h1><p>Voici un aperçu de ton activité.</p></div>
+    return `<div class="hero shophead">${s.image ? `<img src="/img/${esc(s.image)}" alt="">` : ""}<div><h1>${esc(s.shop)}</h1><p>Voici un aperçu de ton activité.</p><label class="btn">${s.image ? "Changer la photo" : "Ajouter la photo de la boutique"}<input id="heroimg" type="file" accept="image/*" hidden></label></div></div>
     <div class="stats">${card("Encaissé", total(paid()))}${card("Commandes", data.orders.length, trend)}${card("Clients", data.customers.length)}${card("À relancer", data.reminders.filter(r => !r.done).length)}</div>
     <div class="card"><h3>Commandes, 30 derniers jours (pic : ${Math.max(...pts)})</h3><svg class="chart" viewBox="0 0 290 100" preserveAspectRatio="none"><polyline points="${pts.map((v, i) => `${i * 10},${98 - v / max * 94}`).join(" ")}"/></svg></div>
     <div class="card actions"><h3>Actions rapides</h3><button data-tab="products">Ajouter un produit</button><button data-a="promo">Créer une promotion</button><button data-a="share">Partager ma boutique</button><button data-tab="reports">Voir mes statistiques</button></div>
@@ -38,7 +36,7 @@ const views = {
   products() {
     const s = data.seller, p = editing || {};
     const form = s.paid_until > Date.now() ? `<div class="card"><h3>${editing ? "Modifier" : "Ajouter un produit"}</h3>${field("pname", "Nom", p.name)}${field("price", "Prix", p.price, 'type="number" min="0" step="0.01"')}${extraFields(p)}<label for="cur">Devise</label><select id="cur">${currencies(p.currency)}</select><label for="desc">Description</label><textarea id="desc">${esc(p.description)}</textarea>${field("photo", "Photo", "", 'type="file" accept="image/*"')}<button data-a="saveProduct">Envoyer pour validation</button> ${editing ? '<button class="sec" data-a="cancel">Annuler</button>' : ""}</div>` : `<div class="card">Ton abonnement n'est pas actif. Va dans « Abonnement » pour publier.</div>`;
-    return form + data.products.map(x => `<div class="card">${x.image ? `<img style="width:80px" src="/img/${esc(x.image)}" alt="">` : ""}<h3>${esc(x.name)}</h3>${money(x.price, x.currency)} <span class="tag">${PSTATUS[x.status]}</span> ${x.available ? "" : '<span class="tag">Épuisé</span>'}<p><small>${esc(x.note)}</small></p><button class="sec" data-a="edit" data-id="${x.id}">Modifier</button> <button class="sec" data-a="stock" data-id="${x.id}">${x.available ? "Marquer épuisé" : "Remettre en stock"}</button> <button class="red" data-a="del" data-k="products" data-id="${x.id}">Supprimer</button></div>`).join("");
+    return form + `<div class="grid">` + data.products.map(x => `<div class="card">${x.image ? `<img src="/img/${esc(x.image)}" alt="">` : ""}<h3>${esc(x.name)}</h3>${money(x.price, x.currency)} <span class="tag">${PSTATUS[x.status]}</span> ${x.available ? "" : '<span class="tag">Épuisé</span>'}<p><small>${esc(x.note)}</small></p><button class="sec" data-a="edit" data-id="${x.id}">Modifier</button> <button class="sec" data-a="stock" data-id="${x.id}">${x.available ? "Marquer épuisé" : "Remettre en stock"}</button> <button class="red" data-a="del" data-k="products" data-id="${x.id}">Supprimer</button></div>`).join("") + `</div>`;
   },
   orders() {
     return `<details class="card"><summary>Noter une vente faite hors du site</summary>${field("mclient", "Client")}${field("mlabel", "Article")}${field("mamount", "Montant", "", 'type="number" min="0" step="0.01"')}<select id="mcur">${currencies()}</select><button data-a="manual">Enregistrer comme payée</button></details>` +
@@ -67,6 +65,7 @@ const TABS = { home: "Accueil", products: "Produits", orders: "Commandes", custo
 
 function render() {
   const s = data.seller;
+  if (s?.image) avatar("/img/" + s.image);
   if (s?.status === "verified" && s.paid_until > Date.now() && s.paid_until - Date.now() < 5 * 864e5) toast("Ton abonnement expire le " + day(s.paid_until) + ". Pense à le renouveler.", true);
   if (!s || s.status === "rejected") {
     $("#tabs").innerHTML = "";
@@ -119,7 +118,7 @@ document.addEventListener("click", e => {
   if (b?.dataset.tab) { tab = b.dataset.tab; editing = null; render(); }
   else if (b?.dataset.a) { b.disabled = true; run(() => actions[b.dataset.a](Number(b.dataset.id), b)).finally(() => b.disabled = false); }
 });
-document.addEventListener("change", e => { if (e.target.dataset.status) run(() => send("orders/" + e.target.dataset.status, "PATCH", { status: e.target.value })); });
+document.addEventListener("change", e => { if (e.target.id === "heroimg" && e.target.files[0]) run(async () => { const s = data.seller; await send("profile", "POST", { shop: s.shop, whatsapp: s.whatsapp, city: s.city, shop_image: await compress(e.target.files[0], 600) }); }); if (e.target.dataset.status) run(() => send("orders/" + e.target.dataset.status, "PATCH", { status: e.target.value })); });
 
 run(async () => {
   const { user } = await start();

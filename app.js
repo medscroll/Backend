@@ -35,14 +35,20 @@ async function compress(file, max = 700, limit = 120000) {
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
+const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+const HEAD = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7z"/></svg>`;
+function avatar(src) { const s = $(".acc summary"); if (s) s.innerHTML = src ? `<img src="${esc(src)}" alt="">` : HEAD; }
+
 async function start(pre) {
   const config = pre?.config || await api("config"), { user } = pre || await api("me");
   if ($("#brand")) $("#brand").textContent = config.site_name;
-  document.querySelectorAll(".contacts").forEach(e => e.innerHTML = `Contact : <a href="https://wa.me/243999068707">WhatsApp 0999 068 707</a>` + (config.emails || []).map(m => `<a href="mailto:${esc(m)}">${esc(m)}</a>`).join(""));
   const box = $("#auth");
+  if (!box.closest(".acc")) { const d = document.createElement("details"); d.className = "acc"; d.innerHTML = `<summary aria-label="Mon compte"></summary>`; box.before(d); d.append(box); }
+  avatar(store.get("avatar"));
   if (user) {
-    box.innerHTML = `<small style="color:#cbd8f0">${esc(user.name)}</small> <button class="sec" id="out">Quitter</button>`;
+    box.innerHTML = `<b>${esc(user.name)}</b><label class="pick">Changer ma photo<input type="file" accept="image/*" hidden></label><button class="sec" id="out">Se déconnecter</button>`;
     $("#out").onclick = () => run(async () => { await api("auth/logout", "POST", {}); location.reload(); });
+    box.querySelector("input").onchange = e => run(async () => { const f = e.target.files[0]; if (!f) return; const d = await compress(f, 160, 30000); store.set("avatar", d); avatar(d); });
   } else if (config.clientId) {
     const s = document.createElement("script");
     s.src = "https://accounts.google.com/gsi/client";
@@ -75,5 +81,20 @@ const tb = document.createElement("button");
 tb.className = "theme"; tb.textContent = "🌓"; tb.ariaLabel = "Mode clair ou sombre";
 tb.onclick = () => { theme = theme === "dark" ? "light" : "dark"; paint(); try { localStorage.setItem("theme", theme); } catch {} };
 ($("#auth")?.closest(".acc") || $("#auth"))?.before(tb);
+const WA = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#25d366" d="M12 2a10 10 0 0 0-8.6 15L2 22l5.2-1.4A10 10 0 1 0 12 2z"/><path fill="#fff" d="M8.6 7.2c.3 0 .6 0 .8.5l.9 2.1-.7 1c.9 1.7 2.1 2.9 3.8 3.7l.9-1.1 2.200 1c0 1.300-1.200 2.200-2.400 2.200-2.900 0-7.100-4-7.100-6.900 0-1.300.8-2.500 1.600-2.500z"/></svg>`;
+const GM = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M2 5h20v14H2z"/><path fill="none" stroke="#ea4335" stroke-width="2.6" d="M3.300 19V6.500L12 13l8.700-6.500V19"/></svg>`;
+const manifest = document.querySelector("link[rel=manifest]")?.href || "";
+const role = manifest.includes("m-d") ? "admin" : manifest.includes("m-v") ? "vendeur" : "acheteur";
+const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
 document.querySelectorAll("footer").forEach(f => f.remove());
-document.body.insertAdjacentHTML("beforeend", `<footer class="site"><div><b>Elsimart</b>Pensez Grand. Elsimart fait le lien.</div><div><b>Liens</b><a href="/">Boutiques</a><a href="/vendeur">Vendre ici</a><a href="/legal">Confidentialité et conditions</a></div><div><b>Contact</b><span class="contacts"></span></div></footer>`);
+document.body.insertAdjacentHTML("beforeend", `<footer class="site"><b>Elsimart</b>
+<div><b>Contact</b><a href="https://wa.me/243999068707">${WA}0999 068 707</a><a href="mailto:eldradorm@gmail.com">${GM}eldradorm@gmail.com</a></div>
+${installed ? "" : `<div><b>Application ${role}</b>${ios ? `<details><summary>Installer sur iPhone ou iPad</summary><ol><li>Ouvrez cette page dans Safari.</li><li>Touchez <b>Partager</b> (carré avec une flèche).</li><li>Choisissez <b>Sur l'écran d'accueil</b>, puis <b>Ajouter</b>.</li></ol></details>` : `<button id="install">Installer l'app</button>`}</div>`}
+<a class="terms" href="/legal">Conditions d'utilisation</a></footer>`);
+let prompter;
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); prompter = e; });
+$("#install")?.addEventListener("click", async () => {
+  if (!prompter) return toast("Ouvrez le menu ⋮ du navigateur, puis « Installer l'application » ou « Ajouter à l'écran d'accueil ».");
+  prompter.prompt(); await prompter.userChoice; prompter = null;
+});
