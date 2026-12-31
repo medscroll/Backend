@@ -256,10 +256,10 @@ async function route(request, env, url) {
     need(r.n <= 10, "Limite de 10 questions par jour atteinte.", 429);
     const items = (await catalog()).slice(0, 30).map(p => `${p.name} (${p.price} ${p.currency}, ${p.shop})`).join("; ");
     const sales = await q("SELECT COUNT(*) n,COALESCE(SUM(usd),0) usd,COALESCE(SUM(cdf),0) cdf FROM v2_orders WHERE seller_id=? AND status IN ('paid','done')", user.id).first();
-    const out = await env.AI.run(env.AI_MODEL || "@cf/meta/llama-3.1-8b-instruct-fp8", { max_tokens: 300, messages: [
+    const out = await env.AI.run(env.AI_MODEL || "@cf/google/gemma-4-26b-a4b-it", { max_tokens: 500, chat_template_kwargs: { enable_thinking: false }, messages: [
       { role: "system", content: `Tu es Elsimart AI, assistant commercial à Kinshasa. Réponds en français, brièvement. Tu aides à choisir des produits, rédiger des descriptions et conseiller les vendeurs. N'invente aucun produit ni prix. Catalogue : ${items || "vide"}. Ventes payées de cet utilisateur : ${sales.n} (${sales.usd} USD, ${sales.cdf} CDF).` },
       { role: "user", content: question }] });
-    return json({ answer: out.response || "Pas de réponse, réessaie." });
+    return json({ answer: out.choices?.[0]?.message?.content || out.response || "Pas de réponse, réessaie." });
   }
   async function saveProduct(sellerId, old, status) {
     const name = txt(b.name, 100), description = txt(b.description, 1000), price = amount(b.price), cur = currency(b.currency), category = txt(b.category, 30);
