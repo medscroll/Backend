@@ -14,6 +14,7 @@ const SCHEMA = [
   T("orders", `${ID}, ref TEXT NOT NULL, seller_id INTEGER NOT NULL, buyer_id INTEGER, client TEXT NOT NULL, phone TEXT DEFAULT '', items TEXT NOT NULL, usd REAL NOT NULL DEFAULT 0, cdf REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', ip TEXT DEFAULT '', created_at INTEGER NOT NULL`),
   T("customers", `${ID}, seller_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT DEFAULT ''`),
   T("reminders", `${ID}, seller_id INTEGER NOT NULL, client TEXT NOT NULL, note TEXT DEFAULT '', due TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0`),
+  T("reviews", "seller_id INTEGER NOT NULL, user_id INTEGER NOT NULL, stars INTEGER NOT NULL, comment TEXT DEFAULT '', created_at INTEGER NOT NULL, PRIMARY KEY(seller_id,user_id)"),
   T("settings", "key TEXT PRIMARY KEY, value TEXT NOT NULL"),
   "CREATE INDEX IF NOT EXISTS v2_orders_seller ON v2_orders(seller_id)",
   "CREATE INDEX IF NOT EXISTS v2_orders_ip ON v2_orders(ip, created_at)",
@@ -22,7 +23,7 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS v2_customers_seller ON v2_customers(seller_id, name)"
 ];
 let ready, jwks, jwksAt = 0;
-const init = db => ready ||= db.batch(SCHEMA.map(s => db.prepare(s))).catch(e => { ready = null; throw e; });
+const init = db => ready ||= db.batch(SCHEMA.map(s => db.prepare(s))).then(() => Promise.all(["v2_products ADD COLUMN category", "v2_sellers ADD COLUMN image", "v2_products ADD COLUMN old_price", "v2_products ADD COLUMN photos"].map(c => db.prepare(`ALTER TABLE ${c} TEXT DEFAULT ''`).run().catch(() => {})))).catch(e => { ready = null; throw e; });
 
 class Bad extends Error { constructor(m, status = 400) { super(m); this.status = status; } }
 const need = (ok, message, status) => { if (!ok) throw new Bad(message, status); };
@@ -84,7 +85,7 @@ async function route(request, env, url) {
     .filter(Boolean);
   if (user) user.admin = adminEmails.includes(user.email.toLowerCase());
 
-  const catalog = () => all("SELECT p.id,p.name,p.description,p.price,p.currency,p.image,p.available,p.seller_id,s.shop,s.city FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' AND s.paid_until>? ORDER BY p.id DESC LIMIT 200", now);
+  const catalog = () => all("SELECT p.id,p.name,p.description,p.price,p.currency,p.image,p.available,p.seller_id,s.shop,s.city,p.category,s.image shop_image,p.old_price,p.photos,(SELECT ROUND(AVG(stars),1) FROM v2_reviews r WHERE r.seller_id=p.seller_id) rating FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' AND s.paid_until>? ORDER BY p.id DESC LIMIT 200", now);
   if (path === "/api/config" || path === "/api/home") {
     const s = await settings();
     const config = { emails: adminEmails, clientId: env.GOOGLE_CLIENT_ID || "", site_name: s.site_name || "Elsimart", rate: Number(s.rate) || 0, banner_text: s.banner_text || "", banner_image: s.banner_image || "" };
@@ -92,6 +93,8 @@ async function route(request, env, url) {
     return json({ config, user: user && { name: user.name, email: user.email, admin: user.admin }, products: await catalog() });
   }
   if (path === "/api/me") return json({ user: user && { name: user.name, email: user.email, admin: user.admin } });
+  const rv = path.match(/^\/api\/reviews\/(\d+)$/);
+  if (rv) return json({ reviews: (await all("SELECT r.user_id,r.stars,r.comment,u.name FROM v2_reviews r JOIN v2_users u ON u.id=r.user_id WHERE r.seller_id=? ORDER BY r.created_at DESC LIMIT 20", +rv[1])).map(r => ({ ...r, name: r.name.split(" ")[0] })) });
   if (path === "/api/catalog") return json({ products: await catalog() });
 
   if (path === "/api/auth/google" && method === "POST") {
@@ -139,19 +142,33 @@ async function route(request, env, url) {
 
   need(path.startsWith("/api/"), "Introuvable.", 404);
   need(user, "Connexion requise.", 401);
+  if (path === "/api/reviews" && method === "POST") {
+    const sid = +b.seller_id;
+    if (b.remove) { need(user.admin, "Accès administrateur requis.", 403); await q("DELETE FROM v2_reviews WHERE seller_id=? AND user_id=?", sid, +b.remove).run(); return json({ ok: true }); }
+    const stars = Math.floor(Number(b.stars));
+    need(stars >= 1 && stars <= 5, "Note de 1 à 5.");
+    need(sid !== user.id && await q("SELECT 1 x FROM v2_orders WHERE buyer_id=? AND seller_id=?", user.id, sid).first(), "Commande d'abord dans cette boutique pour donner un avis.", 403);
+    await q("INSERT INTO v2_reviews VALUES(?,?,?,?,?) ON CONFLICT(seller_id,user_id) DO UPDATE SET stars=excluded.stars,comment=excluded.comment,created_at=excluded.created_at", sid, user.id, stars, txt(b.comment, 300), now).run();
+    return json({ ok: true });
+  }
   if (path === "/api/my-orders") return json({ orders: await all("SELECT o.ref,o.usd,o.cdf,o.status,o.created_at,s.shop FROM v2_orders o JOIN v2_sellers s ON s.user_id=o.seller_id WHERE o.buyer_id=? ORDER BY o.id DESC LIMIT 30", user.id) });
 
   const image = async (data, max) => { const key = random(16); await q("INSERT INTO v2_images VALUES(?,?)", key, jpegData(data, max)).run(); return key; };
   const dropImage = key => key ? q("DELETE FROM v2_images WHERE key=?", key).run() : null;
   async function saveProduct(sellerId, old, status) {
-    const name = txt(b.name, 100), description = txt(b.description, 1000), price = amount(b.price), cur = currency(b.currency);
+    const name = txt(b.name, 100), description = txt(b.description, 1000), price = amount(b.price), cur = currency(b.currency), category = txt(b.category, 30);
+    need(category, "Choisis une catégorie.");
+    const old_price = b.old_price ? amount(b.old_price) : 0;
+    need(!old_price || old_price > price, "L'ancien prix doit dépasser le prix actuel.");
+    let photos = old?.photos || "";
+    if (b.photos?.length) { const keys = []; for (const d of b.photos.slice(0, 3)) keys.push(await image(d, 200000)); for (const k of photos.split(",")) await dropImage(k); photos = keys.join(","); }
     need(name, "Nom du produit requis.");
     let img = old?.image || "";
     if (b.image) { const next = await image(b.image, 400000); await dropImage(img); img = next; }
-    if (old) await q("UPDATE v2_products SET name=?,description=?,price=?,currency=?,image=?,status=?,note='' WHERE id=?", name, description, price, cur, img, status, old.id).run();
-    else await q("INSERT INTO v2_products(seller_id,name,description,price,currency,image,status) VALUES(?,?,?,?,?,?,?)", sellerId, name, description, price, cur, img, status).run();
+    if (old) await q("UPDATE v2_products SET name=?,description=?,price=?,currency=?,image=?,status=?,note='',category=?,old_price=?,photos=? WHERE id=?", name, description, price, cur, img, status, category, old_price, photos, old.id).run();
+    else await q("INSERT INTO v2_products(seller_id,name,description,price,currency,image,status,category,old_price,photos) VALUES(?,?,?,?,?,?,?,?,?,?)", sellerId, name, description, price, cur, img, status, category, old_price, photos).run();
   }
-  async function deleteProduct(p) { await q("DELETE FROM v2_products WHERE id=?", p.id).run(); await dropImage(p.image); }
+  async function deleteProduct(p) { await q("DELETE FROM v2_products WHERE id=?", p.id).run(); await dropImage(p.image); for (const k of (p.photos || "").split(",")) await dropImage(k); }
 
   if (path === "/api/admin" || path.startsWith("/api/admin/")) {
     need(user.admin, "Accès administrateur requis.", 403);
@@ -199,7 +216,7 @@ async function route(request, env, url) {
       return json({ ok: true });
     }
     if (path === "/api/admin/review") {
-      const p = await q("SELECT id,image FROM v2_products WHERE id=?", +b.id).first();
+      const p = await q("SELECT id,image,photos FROM v2_products WHERE id=?", +b.id).first();
       need(p, "Produit introuvable.", 404);
       if (b.action === "delete") await deleteProduct(p);
       else {
@@ -256,6 +273,7 @@ async function route(request, env, url) {
   const active = seller.paid_until > now;
   if (path === "/api/seller/profile" && method === "POST") {
     await q("UPDATE v2_sellers SET shop=?,whatsapp=?,city=? WHERE user_id=?", ...profile(), me).run();
+    if (b.shop_image) { const k = await image(b.shop_image, 200000); await dropImage(seller.image); await q("UPDATE v2_sellers SET image=? WHERE user_id=?", k, me).run(); }
     return json({ ok: true });
   }
   if (path === "/api/seller/payment" && method === "POST") {

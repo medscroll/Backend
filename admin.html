@@ -31,7 +31,7 @@ const views = {
   sellers: () => data.sellers.map(seller).join("") || "<p>Aucun vendeur.</p>",
   products() {
     const p = editing || {};
-    return `<div class="card"><h3>${editing ? "Modifier : " + esc(p.name) : "Publier dans ma boutique"}</h3>${field("pname", "Nom", p.name)}${field("price", "Prix", p.price, 'type="number" min="0" step="0.01"')}<label for="cur">Devise</label><select id="cur">${currencies(p.currency)}</select><label for="desc">Description</label><textarea id="desc">${esc(p.description)}</textarea>${field("photo", "Photo", "", 'type="file" accept="image/*"')}${btn("save", 0, "Enregistrer")}${editing ? btn("cancel", 0, "Annuler", "sec") : ""}</div>` + data.products.map(product).join("");
+    return `<div class="card"><h3>${editing ? "Modifier : " + esc(p.name) : "Publier dans ma boutique"}</h3>${field("pname", "Nom", p.name)}${field("price", "Prix", p.price, 'type="number" min="0" step="0.01"')}${extraFields(p)}<label for="cur">Devise</label><select id="cur">${currencies(p.currency)}</select><label for="desc">Description</label><textarea id="desc">${esc(p.description)}</textarea>${field("photo", "Photo", "", 'type="file" accept="image/*"')}${btn("save", 0, "Enregistrer")}${editing ? btn("cancel", 0, "Annuler", "sec") : ""}</div>` + data.products.map(product).join("");
   },
   settings() {
     const s = data.settings;
@@ -47,25 +47,25 @@ function render() {
 }
 const load = async () => { data = await api("admin"); render(); };
 const send = async (path, body) => { await api("admin/" + path, "POST", body); editing = null; toast("Fait"); await load(); };
-const askMonths = () => prompt("Combien de mois ?", "1");
+const askMonths = () => ask("Combien de mois ?", "1", "number");
 const sellerAct = action => async id => {
   const body = { user_id: id, action };
-  if (action === "reject" || action === "suspend") { body.note = prompt("Motif (visible par le vendeur) :", ""); if (body.note === null) return; }
-  if (action === "extend") { body.months = askMonths(); if (!body.months) return; }
+  if (action === "reject" || action === "suspend") { body.note = await ask("Motif (visible par le vendeur)", ""); if (body.note === null) return; }
+  if (action === "extend") { body.months = await askMonths(); if (!body.months) return; }
   await send("seller", body);
 };
 const actions = {
   approve: sellerAct("approve"), reject: sellerAct("reject"), suspend: sellerAct("suspend"), restore: sellerAct("restore"), extend: sellerAct("extend"),
-  async payOk(id) { const months = askMonths(); if (months) await send("payment", { id, action: "approve", months }); },
-  async payNo(id) { if (confirm("Refuser ce paiement ?")) await send("payment", { id, action: "reject" }); },
+  async payOk(id) { const months = await askMonths(); if (months) await send("payment", { id, action: "approve", months }); },
+  async payNo(id) { if (await ask("Refuser ce paiement ?")) await send("payment", { id, action: "reject" }); },
   pApprove: id => send("review", { id, action: "approve" }),
-  async pReject(id) { const note = prompt("Motif :", ""); if (note !== null) await send("review", { id, action: "reject", note }); },
-  async pDelete(id) { if (confirm("Supprimer ce produit ?")) await send("review", { id, action: "delete" }); },
+  async pReject(id) { const note = await ask("Motif du refus", ""); if (note !== null) await send("review", { id, action: "reject", note }); },
+  async pDelete(id) { if (await ask("Supprimer ce produit ?")) await send("review", { id, action: "delete" }); },
   edit(id) { editing = data.products.find(p => p.id === id); tab = "products"; render(); scrollTo(0, 0); },
   cancel() { editing = null; render(); },
   async save() {
     const file = $("#photo").files[0];
-    await send("product", { id: editing?.id, name: val("pname"), price: val("price"), currency: val("cur"), description: val("desc"), image: file ? await compress(file) : "" });
+    await send("product", { id: editing?.id, name: val("pname"), price: val("price"), currency: val("cur"), ...(await extras()), description: val("desc"), image: file ? await compress(file) : "" });
   },
   async settings() {
     const body = Object.fromEntries(["site_name", "rate", "payment_info", "shop_name", "shop_whatsapp", "banner_text"].map(k => [k, val(k)]));

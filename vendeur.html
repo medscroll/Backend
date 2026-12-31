@@ -37,7 +37,7 @@ const views = {
   },
   products() {
     const s = data.seller, p = editing || {};
-    const form = s.paid_until > Date.now() ? `<div class="card"><h3>${editing ? "Modifier" : "Ajouter un produit"}</h3>${field("pname", "Nom", p.name)}${field("price", "Prix", p.price, 'type="number" min="0" step="0.01"')}<label for="cur">Devise</label><select id="cur">${currencies(p.currency)}</select><label for="desc">Description</label><textarea id="desc">${esc(p.description)}</textarea>${field("photo", "Photo", "", 'type="file" accept="image/*"')}<button data-a="saveProduct">Envoyer pour validation</button> ${editing ? '<button class="sec" data-a="cancel">Annuler</button>' : ""}</div>` : `<div class="card">Ton abonnement n'est pas actif. Va dans « Abonnement » pour publier.</div>`;
+    const form = s.paid_until > Date.now() ? `<div class="card"><h3>${editing ? "Modifier" : "Ajouter un produit"}</h3>${field("pname", "Nom", p.name)}${field("price", "Prix", p.price, 'type="number" min="0" step="0.01"')}${extraFields(p)}<label for="cur">Devise</label><select id="cur">${currencies(p.currency)}</select><label for="desc">Description</label><textarea id="desc">${esc(p.description)}</textarea>${field("photo", "Photo", "", 'type="file" accept="image/*"')}<button data-a="saveProduct">Envoyer pour validation</button> ${editing ? '<button class="sec" data-a="cancel">Annuler</button>' : ""}</div>` : `<div class="card">Ton abonnement n'est pas actif. Va dans « Abonnement » pour publier.</div>`;
     return form + data.products.map(x => `<div class="card">${x.image ? `<img style="width:80px" src="/img/${esc(x.image)}" alt="">` : ""}<h3>${esc(x.name)}</h3>${money(x.price, x.currency)} <span class="tag">${PSTATUS[x.status]}</span> ${x.available ? "" : '<span class="tag">Épuisé</span>'}<p><small>${esc(x.note)}</small></p><button class="sec" data-a="edit" data-id="${x.id}">Modifier</button> <button class="sec" data-a="stock" data-id="${x.id}">${x.available ? "Marquer épuisé" : "Remettre en stock"}</button> <button class="red" data-a="del" data-k="products" data-id="${x.id}">Supprimer</button></div>`).join("");
   },
   orders() {
@@ -60,7 +60,7 @@ const views = {
     return `<div class="card"><h3>Abonnement</h3><p>${s.paid_until > 4e12 ? "Boutique de l'administrateur (sans abonnement)" : s.paid_until > Date.now() ? "Actif jusqu'au <b>" + day(s.paid_until) + "</b>" : "<b>Inactif</b> : tes produits ne sont pas visibles."}</p><p style="white-space:pre-line">${esc(data.payment_info) || "L'administrateur n'a pas encore indiqué comment payer."}</p>
     ${waiting ? "<p class='tag'>Paiement en cours de vérification</p>" : `<label for="op">Opérateur</label><select id="op"><option>M-Pesa</option><option>Orange Money</option><option>Airtel Money</option></select>${field("ref", "Référence de la transaction")}<button data-a="pay">J'ai payé</button>`}
     ${data.payments.map(p => `<p><small>${day(p.created_at)} · ${esc(p.reference)} · ${{ pending: "en attente", approved: "validé", rejected: "refusé" }[p.status]}</small></p>`).join("")}</div>
-    <div class="card"><h3>Ma boutique</h3>${profileFields(s)}<button data-a="profile">Enregistrer</button></div>`;
+    <div class="card"><h3>Ma boutique</h3>${s.image ? `<img class="banner" src="/img/${esc(s.image)}" alt="">` : ""}${profileFields(s)}${field("simg", "Image de la boutique", "", 'type="file" accept="image/*"')}<button data-a="profile">Enregistrer</button></div>`;
   }
 };
 const TABS = { home: "Accueil", products: "Produits", orders: "Commandes", customers: "Clients", reminders: "Relances", reports: "Rapports", account: "Abonnement" };
@@ -92,20 +92,20 @@ const actions = {
   },
   async saveProduct() {
     const file = $("#photo").files[0];
-    await send("products", "POST", { id: editing?.id, name: val("pname"), price: val("price"), currency: val("cur"), description: val("desc"), image: file ? await compress(file) : "" }, "Produit envoyé");
+    await send("products", "POST", { id: editing?.id, name: val("pname"), price: val("price"), currency: val("cur"), ...(await extras()), description: val("desc"), image: file ? await compress(file) : "" }, "Produit envoyé");
   },
   edit(id) { editing = data.products.find(p => p.id === id); render(); scrollTo(0, 0); },
   cancel() { editing = null; render(); },
   stock: id => send("products/" + id, "PATCH", { available: !data.products.find(p => p.id === id).available }),
-  async del(id, button) { if (confirm("Supprimer ?")) await send(button.dataset.k + "/" + id, "DELETE", undefined, "Supprimé"); },
+  async del(id, button) { if (await ask("Supprimer ?")) await send(button.dataset.k + "/" + id, "DELETE", undefined, "Supprimé"); },
   manual: () => send("orders", "POST", { client: val("mclient"), label: val("mlabel"), amount: val("mamount"), currency: val("mcur"), paid: true }),
   addCustomer: () => send("customers", "POST", { name: val("kname"), phone: val("kphone") }),
   addReminder: () => send("reminders", "POST", { client: val("rclient"), due: val("rdue"), note: val("rnote") }),
   done: id => send("reminders/" + id, "PATCH", {}),
   pay: () => send("payment", "POST", { operator: val("op"), reference: val("ref") }, "Paiement signalé"),
-  profile: () => send("profile", "POST", profile()),
+  profile: async () => { const f = $("#simg").files[0]; await send("profile", "POST", { ...profile(), shop_image: f ? await compress(f, 600) : "" }); },
   share() { location.href = "https://wa.me/?text=" + encodeURIComponent(`Visite ma boutique ${data.seller.shop} : ${location.origin}/?s=${data.seller.user_id}`); },
-  promo() { const offer = prompt("Ton offre ? (ex. -10 % sur les parfums)"); if (offer) location.href = "https://wa.me/?text=" + encodeURIComponent(`🔥 ${data.seller.shop} : ${offer}\n${location.origin}/?s=${data.seller.user_id}`); },
+  async promo() { const offer = await ask("Ton offre ? (ex. -10 % sur les parfums)", ""); if (offer) location.href = "https://wa.me/?text=" + encodeURIComponent(`🔥 ${data.seller.shop} : ${offer}\n${location.origin}/?s=${data.seller.user_id}`); },
   csv() {
     const cell = v => '"' + String(v).replace(/^([=+\-@])/, "'$1").replace(/"/g, '""') + '"';
     const rows = [["Référence", "Date", "Client", "Total USD", "Total FC", "Statut"], ...data.orders.map(o => [o.ref, day(o.created_at), o.client, o.usd, o.cdf, STATUS[o.status]])];

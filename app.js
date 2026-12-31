@@ -54,3 +54,26 @@ async function start(pre) {
   } else box.innerHTML = "<small style='color:#cbd8f0'>Connexion Google non configurée</small>";
   return { config, user };
 }
+
+const CATS = [["Alimentation","🍎"],["Vêtements","👕"],["Électronique","📱"],["Beauté","💄"],["Maison","🏠"],["Autres","🧺"]];
+const catField = v => `<label for="cat">Catégorie</label><select id="cat"><option value="">Choisir…</option>${CATS.map(([n]) => `<option ${n === v ? "selected" : ""}>${n}</option>`).join("")}</select>`;
+const extraFields = p => catField(p.category) + `<label for="old_price">Ancien prix (promo, facultatif)</label><input id="old_price" type="number" min="0" step="0.01" value="${+p.old_price || ""}"><label for="more">Autres photos (3 maximum)</label><input id="more" type="file" accept="image/*" multiple>`;
+const extras = async () => ({ category: $("#cat").value, old_price: $("#old_price").value, photos: await Promise.all([...$("#more").files].slice(0, 3).map(f => compress(f, 600, 90000))) });
+function ask(title, value, type) {
+  return new Promise(done => {
+    const d = document.createElement("dialog");
+    d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${value === undefined ? "" : type ? `<input type="${type}" value="${esc(value)}">` : `<textarea rows="3">${esc(value)}</textarea>`}<div class="row end"><button value="ok">Confirmer</button><button class="sec" value="">Annuler</button></div></form>`;
+    d.onclose = () => { done(d.returnValue === "ok" ? d.querySelector("input,textarea")?.value ?? true : null); d.remove(); };
+    document.body.append(d); d.showModal();
+  });
+}
+let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+try { theme = localStorage.getItem("theme") || theme; } catch {}
+const paint = () => document.documentElement.dataset.theme = theme;
+paint();
+const tb = document.createElement("button");
+tb.className = "theme"; tb.textContent = "🌓"; tb.ariaLabel = "Mode clair ou sombre";
+tb.onclick = () => { theme = theme === "dark" ? "light" : "dark"; paint(); try { localStorage.setItem("theme", theme); } catch {} };
+($("#auth")?.closest(".acc") || $("#auth"))?.before(tb);
+document.querySelectorAll("footer").forEach(f => f.remove());
+document.body.insertAdjacentHTML("beforeend", `<footer class="site"><div><b>Elsimart</b>Pensez Grand. Elsimart fait le lien.</div><div><b>Liens</b><a href="/">Boutiques</a><a href="/vendeur">Vendre ici</a><a href="/legal">Confidentialité et conditions</a></div><div><b>Contact</b><span class="contacts"></span></div></footer>`);
