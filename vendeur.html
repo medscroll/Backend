@@ -56,7 +56,7 @@ const views = {
   account() {
     const s = data.seller, waiting = data.payments.some(p => p.status === "pending");
     return `<div class="card"><h3>Abonnement</h3><p>${s.paid_until > 4e12 ? "Boutique de l'administrateur (sans abonnement)" : s.paid_until > Date.now() ? "Actif jusqu'au <b>" + day(s.paid_until) + "</b>" : "<b>Inactif</b> : tes produits ne sont pas visibles."}</p><p style="white-space:pre-line">${esc(data.payment_info) || "L'administrateur n'a pas encore indiqué comment payer."}</p>
-    ${waiting ? "<p class='tag'>Paiement en cours de vérification</p>" : `<label for="op">Opérateur</label><select id="op"><option>M-Pesa</option><option>Orange Money</option><option>Airtel Money</option></select>${field("ref", "Référence de la transaction")}<button data-a="pay">J'ai payé</button>`}
+    ${waiting ? "<p class='tag'>Paiement en cours de vérification</p>" : `<a class="btn" href="/inbox#plans">Choisir une formule</a>`}
     ${data.payments.map(p => `<p><small>${day(p.created_at)} · ${esc(p.reference)} · ${{ pending: "en attente", approved: "validé", rejected: "refusé" }[p.status]}</small></p>`).join("")}</div>
     <div class="card"><h3>Ma boutique</h3>${s.image ? `<img class="banner" src="/img/${esc(s.image)}" alt="">` : ""}${profileFields(s)}${field("simg", "Image de la boutique", "", 'type="file" accept="image/*"')}<button data-a="profile">Enregistrer</button></div>`;
   }

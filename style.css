@@ -158,3 +158,6 @@ body.aimode .top nav button{background:#1c1c1e;color:#fff}body.aimode .top nav b
 .block.shopblock{display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px;padding:24px 16px;border-radius:22px;background:#131c33;color:#fff;text-decoration:none}.shopblock>img,.shopblock>i{width:110px;height:110px;border-radius:50%;object-fit:cover;display:grid;place-items:center;background:#1767ff;font:700 40px system-ui;margin-bottom:8px}.shopblock p{margin:6px 0;opacity:.75}
 .drop,.catgrid{display:grid;gap:8px}.catgrid{grid-template-columns:1fr 1fr;margin-bottom:12px}.drop button,.catgrid button{display:flex;align-items:center;gap:12px;margin:0;padding:14px;border-radius:14px;background:#1a2238;color:#fff;text-align:left}.catgrid button{flex-direction:column;text-align:center}.drop .ico,.catgrid .ico{color:#60a5fa}
 #cats{background:#0b1020;color:#fff;border:1px solid #26304d;border-radius:24px;width:min(92vw,420px)}#cats::backdrop{background:#000a}
+
+.plan{border-top:4px solid #3b82f6}.plan.business{border-color:#a855f7}.plan.enterprise{border-color:#f97316}
+.plan button{display:flex;justify-content:space-between;width:100%;margin:6px 0;background:#1a2238;color:#fff}.plan button.on{background:#1767ff}

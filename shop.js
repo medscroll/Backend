@@ -25,13 +25,14 @@ function mix(list, key = p => p.category || p.seller_id) {
 }
 const chunks = l => Array.from({ length: Math.ceil(l.length / 4) }, (_, i) => l.slice(i * 4, i * 4 + 4));
 const TIERS = { 1: "Bleu", 2: "Or", 3: "Violet" };
-let every = [3, 5, 7], cycle = 0, made = 0, touched = 0;
+let isSeller = false, every = [3, 5, 7], cycle = 0, made = 0, touched = 0;
 // every : Violet (le plus cher) tous les 3 blocs, Or tous les 5, Bleu tous les 7
 const RANK = [3, 2, 1];
 function special(tier) {
-  const list = mix(products.filter(p => p.spot === String(tier)), p => p.seller_id);
+  const list = mix(products.filter(p => p.spot === String(tier) && (!p.plan_until || +p.plan_until > Date.now())), p => p.seller_id);
+  if (!list.length && !isSeller) return "";
   const start = list.length ? (cycle * 4) % list.length : 0, items = [...list.slice(start), ...list.slice(0, start)].slice(0, 4);
-  return `<div class="block spot t${tier}"><h4>${ico("spark")} Sélection ${TIERS[tier]}</h4>${items.map(tile).join("")}${`<button class="free" data-free="${tier}">Réservez<br>cette place</button>`.repeat(4 - items.length)}</div>`;
+  return `<div class="block spot t${tier}"><h4>${ico("spark")} Sélection ${TIERS[tier]}</h4>${items.map(tile).join("")}${`<button class="free" data-free="${tier}">Réservez<br>cette place</button>`.repeat(isSeller ? 4 - items.length : 0)}</div>`;
 }
 function shopBlocks(q) {
   const shops = [...new Map(products.map(p => [p.seller_id, p])).values()].filter(s => (s.shop + " " + (s.descr || "")).toLowerCase().includes(q));
@@ -92,8 +93,7 @@ document.addEventListener("click", e => {
     cats.innerHTML = `<h3>Catégories</h3><div class="catgrid">${list.map(c => choice("category", c, c, catIcon(c))).join("") || "<p>Aucune catégorie.</p>"}</div><button>Fermer</button>`;
     $("#panel").hidden = true; cats.showModal();
   } else if (t.dataset.free) {
-    if (me && products.some(p => p.seller_id === me.id)) location.href = "/inbox?to=support&tier=" + t.dataset.free;
-    else { toast("Place réservée aux vendeurs : devenez vendeur pour la réserver."); setTimeout(() => { if (me) location.href = "/vendeur#account"; }, 1800); }
+    location.href = "/inbox#plans";
   } else { if (t.dataset.k !== undefined) pick(t.dataset.k, t.dataset.v, t.dataset.n); cats.close(); }
 });
 new MutationObserver(() => {
@@ -121,7 +121,7 @@ function shopPage(list) {
   const s = list[0];
   return `<div class="shopcard">${pic(s.shop_image)}<h1>${esc(title(s.shop))} ✓</h1><p>${esc(title(s.city))} · ${list.length} produit(s)${s.rating ? " · ★ " + s.rating : ""}</p>
   <div class="line"><a class="visit" href="/inbox?to=${s.seller_id}">Discuter</a><a class="visit" ${wa(s, "Bonjour, je viens de votre boutique Elsimart.")}>WhatsApp</a><button class="visit" data-share="b${s.seller_id}">Partager</button></div></div>
-  <div class="tiles">${list.map(tile).join("")}</div><h3>Avis et commentaires</h3><div id="reviews"></div>
+  ${/^https:/.test(s.video || "") && +s.plan_until > Date.now() ? `<a class="visit" href="${esc(s.video)}" target="_blank" rel="noopener">▶ Voir la vidéo de la boutique</a>` : ""}<div class="tiles">${list.map(tile).join("")}</div><h3>Avis et commentaires</h3><div id="reviews"></div>
   ${me ? `<select id="stars">${[5, 4, 3, 2, 1].map(n => `<option value="${n}">${"★".repeat(n)}</option>`).join("")}</select><input id="comment" maxlength="300" placeholder="Ton avis"><button class="main" data-review="${s.seller_id}">Publier l'avis</button>` : "<small>Connecte-toi et commande pour donner un avis.</small>"}`;
 }
 async function route() {
@@ -151,4 +151,10 @@ page.addEventListener("click", e => run(async () => {
   else if (fav) { const f = read("favs", []), n = +fav; write("favs", f.includes(n) ? f.filter(x => x !== n) : [...f, n]); await route(); }
   else if (share) { const url = location.origin + "/#" + share; if (navigator.share) await navigator.share({ url }).catch(() => {}); else { await navigator.clipboard.writeText(url); toast("Lien copié"); } }
 }));
-const wait = setInterval(() => { if (!products.length) return; clearInterval(wait); showcase(); run(route); api("spots").then(r => { every = r.every.split(",").map(Number); showcase(); }).catch(() => {}); }, 250);
+function announce(a) {
+  if (!a || read("ann", 0) >= a.id || document.querySelector(".consent")) return;
+  const d = Object.assign(document.createElement("dialog"), { id: "cats", innerHTML: `<h3>${ico("bell")} Annonce</h3><p>${esc(a.text)}</p><button>Compris</button>` });
+  d.querySelector("button").onclick = () => { write("ann", a.id); d.remove(); };
+  document.body.append(d); d.showModal();
+}
+const wait = setInterval(() => { if (!products.length) return; clearInterval(wait); showcase(); run(route); api("spots").then(r => { every = r.every.split(",").map(Number); isSeller = r.seller; showcase(); announce(r.ann); }).catch(() => {}); }, 250);

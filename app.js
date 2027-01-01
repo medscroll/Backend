@@ -25,7 +25,7 @@ const cartButton = document.querySelector("#openCart");
 if (cartButton) cartButton.firstChild.replaceWith(Object.assign(document.createElement("span"), { innerHTML: ico("cart") }));
 
 // Accord sur la politique, demandé une fois sur chaque appareil
-const CONSENT = "2027-01b";
+const CONSENT = "2027-01c";
 let agreed; try { agreed = localStorage.getItem("consent") === CONSENT; } catch {}
 if (!agreed && !location.pathname.startsWith("/legal")) {
   document.body.insertAdjacentHTML("beforeend", `<div class="consent" role="dialog" aria-modal="true"><div><h2>Avant de continuer</h2><p>Lisez nos <a href="/legal">conditions d'utilisation et notre politique de confidentialité</a>.</p><label><input type="checkbox" id="agree"> J'ai lu et j'accepte</label><button id="accept" disabled>Continuer</button></div></div>`);
