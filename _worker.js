@@ -21,6 +21,8 @@ const SCHEMA = [
   T("push", "endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL"),
   T("vapid", "id INTEGER PRIMARY KEY, pub TEXT NOT NULL, key TEXT NOT NULL"),
   T("aichat", `${ID}, user_id INTEGER NOT NULL, day INTEGER NOT NULL, q TEXT NOT NULL, a TEXT NOT NULL`),
+  T("codes", "user_id INTEGER PRIMARY KEY, code TEXT NOT NULL"),
+  T("spotcfg", "id INTEGER PRIMARY KEY, every TEXT NOT NULL"),
   T("ai", "user_id INTEGER NOT NULL, day INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(user_id,day)"),
   "CREATE INDEX IF NOT EXISTS v2_messages_to ON v2_messages(to_id,seen)",
   "CREATE INDEX IF NOT EXISTS v2_messages_from ON v2_messages(from_id)",
@@ -32,7 +34,7 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS v2_customers_seller ON v2_customers(seller_id, name)"
 ];
 let ready, jwks, jwksAt = 0;
-const init = async db => { if (ready) return; await db.batch(SCHEMA.map(s => db.prepare(s))).then(() => Promise.all(["v2_products ADD COLUMN category", "v2_sellers ADD COLUMN image", "v2_products ADD COLUMN old_price", "v2_products ADD COLUMN photos", "v2_sellers ADD COLUMN pay", "v2_orders ADD COLUMN pay_ref", "v2_orders ADD COLUMN stocked", "v2_products ADD COLUMN qty", "v2_products ADD COLUMN qty0", "v2_sellers ADD COLUMN auto", "v2_products ADD COLUMN sizes"].map(c => db.prepare(`ALTER TABLE ${c} TEXT DEFAULT ''`).run().catch(() => {})))).catch(e => { ready = null; throw e; }); ready = true; };
+const init = async db => { if (ready) return; await db.batch(SCHEMA.map(s => db.prepare(s))).then(() => Promise.all(["v2_products ADD COLUMN category", "v2_sellers ADD COLUMN image", "v2_products ADD COLUMN old_price", "v2_products ADD COLUMN photos", "v2_sellers ADD COLUMN pay", "v2_orders ADD COLUMN pay_ref", "v2_orders ADD COLUMN stocked", "v2_products ADD COLUMN qty", "v2_products ADD COLUMN qty0", "v2_sellers ADD COLUMN auto", "v2_products ADD COLUMN sizes", "v2_products ADD COLUMN created", "v2_products ADD COLUMN spot", "v2_sellers ADD COLUMN descr", "v2_sellers ADD COLUMN ref_type", "v2_sellers ADD COLUMN ref_value", "v2_orders ADD COLUMN ref_by", "v2_orders ADD COLUMN ref_fee"].map(c => db.prepare(`ALTER TABLE ${c} TEXT DEFAULT ''`).run().catch(() => {})))).catch(e => { ready = null; throw e; }); ready = true; };
 
 class Bad extends Error { constructor(m, status = 400) { super(m); this.status = status; } }
 const need = (ok, message, status) => { if (!ok) throw new Bad(message, status); };
@@ -122,7 +124,8 @@ async function route(request, env, url, ctx) {
     .filter(Boolean);
   if (user) user.admin = adminEmails.includes(user.email.toLowerCase());
 
-  const catalog = () => all("SELECT p.id,p.name,p.description,p.price,p.currency,p.image,p.available,p.seller_id,s.shop,s.city,p.category,s.image shop_image,s.whatsapp,p.old_price,p.photos,p.sizes,(SELECT ROUND(AVG(stars),1) FROM v2_reviews r WHERE r.seller_id=p.seller_id) rating FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' AND s.paid_until>? ORDER BY p.id DESC LIMIT 200", now);
+  const catalog = () => all("SELECT p.id,p.name,p.description,p.price,p.currency,p.image,p.available,p.seller_id,s.shop,s.city,p.category,s.image shop_image,s.whatsapp,p.created,p.spot,s.descr,s.ref_type,s.ref_value,p.old_price,p.photos,p.sizes,(SELECT ROUND(AVG(stars),1) FROM v2_reviews r WHERE r.seller_id=p.seller_id) rating FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' AND s.paid_until>? ORDER BY p.id DESC LIMIT 200", now);
+  if (path === "/api/spots") return json({ every: (await q("SELECT every FROM v2_spotcfg WHERE id=1").first())?.every || "3,5,7" });
   if (path === "/api/config" || path === "/api/home") {
     const s = await settings();
     const config = { emails: adminEmails, clientId: env.GOOGLE_CLIENT_ID || "", site_name: s.site_name || "Elsimart", rate: Number(s.rate) || 0, banner_text: s.banner_text || "", banner_image: s.banner_image || "" };
@@ -174,6 +177,17 @@ async function route(request, env, url, ctx) {
     await q("INSERT INTO v2_customers(seller_id,name,phone) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM v2_customers WHERE seller_id=? AND name=? AND phone=?)", shop.seller_id, client, tel, shop.seller_id, client, tel).run();
     const money = (n, c) => n + (c === "USD" ? " $" : " FC");
     const message = [`Bonjour ${shop.shop}, je souhaite commander (réf. ${ref}) :`, ...lines.map(l => `- ${l.qty} × ${l.name} (${money(l.price, l.currency)} l'unité)`), "Total : " + Object.entries(total).filter(([, n]) => n).map(([c, n]) => money(Math.round(n * 100) / 100, c)).join(" + "), "Nom : " + client].join("\n");
+    const code = String(items[0]?.ref || "").toUpperCase().slice(0, 12);
+    const promoter = code && user ? await q("SELECT user_id FROM v2_codes WHERE code=?", code).first() : null;
+    if (promoter && promoter.user_id !== user.id && promoter.user_id !== shop.seller_id) {
+      const deal = await q("SELECT ref_type,ref_value FROM v2_sellers WHERE user_id=?", shop.seller_id).first(), v = Number(deal?.ref_value);
+      if (deal?.ref_type && v > 0) {
+        const fee = deal.ref_type === "pct" ? [["USD", total.USD], ["CDF", total.CDF]].filter(x => x[1]).map(([c, t]) => `${Math.round(t * v) / 100} ${c}`).join(" + ") : `${v} USD`;
+        await q("UPDATE v2_orders SET ref_by=?,ref_fee=? WHERE ref=?", promoter.user_id, fee, ref).run();
+        await notify(env.DB, promoter.user_id, `Une commande a été passée sur votre recommandation (${ref}).`);
+        await notify(env.DB, shop.seller_id, `Commande ${ref} venue d'un promoteur : ${fee} prévus si payée.`);
+      }
+    }
     await notify(env.DB, shop.seller_id, `Nouvelle commande ${ref} de ${client}`);
     return json({ ref, whatsapp: `https://wa.me/${shop.whatsapp}?text=${encodeURIComponent(message)}` });
   }
@@ -199,14 +213,16 @@ async function route(request, env, url, ctx) {
   if (path === "/api/inbox/count") return json({ n: (await q("SELECT (SELECT COUNT(*) FROM v2_messages WHERE to_id=?1 AND seen=0)+(SELECT COUNT(*) FROM v2_notes WHERE user_id=?1 AND seen=0) n", user.id).first()).n });
   if (path === "/api/inbox/last") return json({ text: (await q("SELECT text FROM v2_notes WHERE user_id=? ORDER BY id DESC LIMIT 1", user.id).first())?.text || "" });
   if (path === "/api/inbox" && method === "GET") {
-    const s = await q("SELECT status,paid_until,pay,auto FROM v2_sellers WHERE user_id=?", user.id).first();
+    const s = await q("SELECT status,paid_until,pay,auto,descr,ref_type,ref_value FROM v2_sellers WHERE user_id=?", user.id).first();
     if (s?.status === "verified" && s.paid_until > now && s.paid_until < now + 3 * DAY && !await q("SELECT 1 x FROM v2_notes WHERE user_id=? AND created_at>? AND text LIKE 'Ton abonnement expire%'", user.id, now - DAY).first()) await note(user.id, "Ton abonnement expire bientôt. Pense à le renouveler.");
     const rows = await all("SELECT m.*,CASE WHEN m.from_id=?1 THEN m.to_id ELSE m.from_id END peer FROM v2_messages m WHERE m.from_id=?1 OR m.to_id=?1 ORDER BY m.id DESC LIMIT 300", user.id);
     const ids = [...new Set(rows.map(r => r.peer))].slice(0, 50);
     const names = ids.length ? await all(`SELECT u.id,COALESCE(s.shop,u.name) name FROM v2_users u LEFT JOIN v2_sellers s ON s.user_id=u.id WHERE u.id IN (${ids.map(() => "?")})`, ...ids) : [];
     return json({
       me: user.id, rows, names,
-      chat: await all("SELECT q,a FROM v2_aichat WHERE user_id=? AND day=? ORDER BY id", user.id, Math.floor((now + 36e5) / DAY)), seller: s?.status === "verified" ? { pay: s.pay || "{}", auto: s.auto || "" } : null,
+      spots: user.admin ? { every: (await q("SELECT every FROM v2_spotcfg WHERE id=1").first())?.every || "3,5,7", products: await all("SELECT p.id,p.name,p.spot,s.shop FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' ORDER BY s.shop,p.name LIMIT 300") } : null,
+      refs: await all("SELECT o.ref,o.status,o.ref_fee,o.seller_id,u.name,s.shop FROM v2_orders o JOIN v2_users u ON u.id=CAST(o.ref_by AS INTEGER) JOIN v2_sellers s ON s.user_id=o.seller_id WHERE o.seller_id=?1 OR o.ref_by=?1 ORDER BY o.id DESC LIMIT 50", user.id),
+      chat: await all("SELECT q,a FROM v2_aichat WHERE user_id=? AND day=? ORDER BY id", user.id, Math.floor((now + 36e5) / DAY)), seller: s?.status === "verified" ? { pay: s.pay || "{}", auto: s.auto || "", descr: s.descr || "", ref_type: s.ref_type || "", ref_value: s.ref_value || "" } : null,
       support: (await admins()).find(a => a.id !== user.id)?.id || 0,
       shops: await all("SELECT user_id id,shop name FROM v2_sellers WHERE status='verified' AND paid_until>? AND user_id!=? ORDER BY shop LIMIT 100", now, user.id),
       notes: await all("SELECT text,seen,created_at FROM v2_notes WHERE user_id=? ORDER BY id DESC LIMIT 30", user.id),
@@ -256,6 +272,24 @@ async function route(request, env, url, ctx) {
     await q("UPDATE v2_messages SET seen=1 WHERE to_id=? AND from_id=? AND seen=0", user.id, peer).run();
     return json({ rows: await all("SELECT *,?2 peer FROM v2_messages WHERE (from_id=?1 AND to_id=?2) OR (from_id=?2 AND to_id=?1) ORDER BY id DESC LIMIT 100", user.id, peer) });
   }
+  if (path === "/api/inbox/shop" && method === "POST") {
+    const type = ["pct", "fixed"].includes(b.ref_type) ? b.ref_type : "", v = Number(b.ref_value) || 0;
+    need(!type || (v > 0 && (type !== "pct" || v <= 50)), "Indique une récompense valable (50 % au maximum).");
+    await q("UPDATE v2_sellers SET descr=?,ref_type=?,ref_value=? WHERE user_id=? AND status='verified'", txt(b.descr, 200), type, type ? String(v) : "", user.id).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/inbox/code" && method === "POST") {
+    await q("INSERT OR IGNORE INTO v2_codes VALUES(?,?)", user.id, String(random(4)).slice(0, 8).toUpperCase()).run();
+    return json({ code: (await q("SELECT code FROM v2_codes WHERE user_id=?", user.id).first()).code });
+  }
+  if (path === "/api/inbox/spot" && method === "POST") {
+    need(user.admin, "Accès administrateur requis.", 403);
+    if (b.every !== undefined) {
+      const every = String(b.every).split(",").slice(0, 3).map(n => Math.max(0, Math.floor(Number(n)) || 0)).join(",");
+      await q("INSERT INTO v2_spotcfg VALUES(1,?) ON CONFLICT(id) DO UPDATE SET every=excluded.every", every).run();
+    } else await q("UPDATE v2_products SET spot=? WHERE id=?", ["1", "2", "3"].includes(b.spot) ? b.spot : "", +b.id).run();
+    return json({ ok: true });
+  }
   if (path === "/api/inbox/push") {
     if (method === "GET") return json({ key: (await vapid(env.DB)).pub });
     const e = txt(b.endpoint, 600);
@@ -295,6 +329,7 @@ async function route(request, env, url, ctx) {
     if (old) await q("UPDATE v2_products SET name=?,description=?,price=?,currency=?,image=?,status=?,note='',category=?,old_price=?,photos=? WHERE id=?", name, description, price, cur, img, status, category, old_price, photos, old.id).run();
     let pid = old?.id;
     if (!old) pid = (await q("INSERT INTO v2_products(seller_id,name,description,price,currency,image,status,category,old_price,photos) VALUES(?,?,?,?,?,?,?,?,?,?)", sellerId, name, description, price, cur, img, status, category, old_price, photos).run()).meta.last_row_id;
+    if (!old) await q("UPDATE v2_products SET created=? WHERE id=?", String(Date.now()), pid).run();
     if (b.sizes !== undefined) await q("UPDATE v2_products SET sizes=? WHERE id=?", txt(b.sizes, 120), pid).run();
     if (b.qty !== undefined && String(b.qty) !== String(old?.qty ?? "")) {
       const n = b.qty === "" ? "" : String(Math.min(100000, Math.max(0, Math.floor(Number(b.qty) || 0))));

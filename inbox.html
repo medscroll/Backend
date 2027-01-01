@@ -23,11 +23,15 @@ const views = {
   notes: () => `<button id="alerts">Activer les alertes sur ce téléphone</button>${data.notes.map(n => `<div class="card">${n.seen ? "" : "🔵 "}${esc(n.text)}<br><small>${new Date(n.created_at).toLocaleString("fr-FR")}</small></div>`).join("") || "<p>Aucune notification.</p>"}`,
   pay() {
     const s = data.seller && JSON.parse(data.seller.pay);
-    return (s ? `<div class="card"><h3>Mes numéros pour recevoir l'argent</h3>${[["mpesa", "M-Pesa"], ["airtel", "Airtel Money"], ["orange", "Orange Money"]].map(([k, l]) => `<label for="${k}">${l}</label><input id="${k}" inputmode="tel" value="${esc(s[l] || "")}">`).join("")}<button id="numbers">Enregistrer</button></div><div class="card"><h3>Réponse automatique</h3><textarea id="auto" rows="5" maxlength="800" placeholder="Ex. : Merci ! Nous avons aussi des tailles 37 à 46 et des modèles non affichés. Je vous réponds bientôt.">${esc(data.seller.auto)}</textarea><button id="saveAuto">Enregistrer</button><small>Envoyée au client qui écrit. Laisse vide pour désactiver.</small></div>` : "") +
+    const d = data.seller, shop = d ? `<div class="card"><h3>Ma boutique</h3><label for="descr">Description courte</label><textarea id="descr" maxlength="200">${esc(d.descr)}</textarea>
+      <label for="rtype">Partager et gagner</label><select id="rtype">${[["", "Désactivé"], ["pct", "Pourcentage de la vente"], ["fixed", "Montant fixe en $"]].map(([v, l]) => `<option value="${v}" ${d.ref_type === v ? "selected" : ""}>${l}</option>`).join("")}</select><input id="rvalue" type="number" min="0" value="${esc(d.ref_value)}" placeholder="Récompense"><small>Un promoteur partage votre produit avec son code. Vous vérifiez la vente payée, puis vous le payez vous-même.</small><button id="saveShop">Enregistrer</button></div>` : "";
+    const refs = data.refs.length ? `<h2>Parrainages</h2>` + data.refs.map(r => `<div class="card"><b>${esc(r.ref)}</b> · ${esc(r.seller_id === data.me ? "Promoteur : " + r.name : r.shop)}<br>${esc(r.ref_fee)} · ${STATUS[r.status]}</div>`).join("") : "";
+    return shop + refs + (s ? `<div class="card"><h3>Mes numéros pour recevoir l'argent</h3>${[["mpesa", "M-Pesa"], ["airtel", "Airtel Money"], ["orange", "Orange Money"]].map(([k, l]) => `<label for="${k}">${l}</label><input id="${k}" inputmode="tel" value="${esc(s[l] || "")}">`).join("")}<button id="numbers">Enregistrer</button></div><div class="card"><h3>Réponse automatique</h3><textarea id="auto" rows="5" maxlength="800" placeholder="Ex. : Merci ! Nous avons aussi des tailles 37 à 46 et des modèles non affichés. Je vous réponds bientôt.">${esc(data.seller.auto)}</textarea><button id="saveAuto">Enregistrer</button><small>Envoyée au client qui écrit. Laisse vide pour désactiver.</small></div>` : "") +
       `<h2>Mes achats</h2>` + (data.orders.map(o => { const nums = Object.entries(JSON.parse(o.pay || "{}")).filter(x => x[1]), open = ["new", "contacted"].includes(o.status);
         return `<div class="card"><b>${esc(o.ref)} · ${esc(o.shop)}</b><div class="price">${sums(o.usd, o.cdf)}</div><span class="tag">${open && o.pay_ref ? "Paiement en attente" : STATUS[o.status]}</span>
         ${open ? `<p>${nums.map(([l, v]) => `${l} : <b>${esc(v)}</b>`).join("<br>") || "Ce vendeur n'a pas encore ajouté de numéro."}</p>${nums.length ? `<small>Envoie le montant au vendeur, puis colle la référence du SMS.</small><input id="ref${o.id}" maxlength="80" value="${esc(o.pay_ref)}" placeholder="Référence"><button data-pay="${o.id}">J'ai payé</button>` : ""}` : ""}</div>`; }).join("") || "<p>Aucun achat.</p>");
   },
+  spots: () => `<div class="card"><label for="every">Violet, Or, Bleu : tous les combien de blocs (0 = désactivé)</label><input id="every" value="${esc(data.spots.every)}"><button id="saveEvery">Enregistrer</button></div>` + data.spots.products.map(p => `<div class="card"><b>${esc(p.name)}</b> · ${esc(p.shop)}<select data-spot="${p.id}">${[["", "Carte normale"], ["3", "Violet"], ["2", "Or"], ["1", "Bleu"]].map(([v, l]) => `<option value="${v}" ${(p.spot || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`).join(""),
   ai: () => `<div class="ai"><div class="spark">${icon('<path d="M11 5c.8 4.2 2.8 6.2 7 7-4.2.8-6.2 2.8-7 7-.8-4.2-2.8-6.2-7-7 4.2-.8 6.2-2.8 7-7z"/><circle cx="18" cy="5" r="1.8"/>')}</div>
     <h2>Elsimart AI</h2><h3>Votre intelligence commerciale.</h3><p>L'assistant intelligent qui vous aide à vendre, gérer et développer votre activité.</p><hr>
     <div class="quick">${QUICK.map(([d, l, q]) => `<button data-q="${esc(q)}">${icon(d)}<span>${l}</span></button>`).join("")}</div>
@@ -39,7 +43,7 @@ const views = {
 function fit() { const c = $(".chat"), v = window.visualViewport; if (!c || !v) return; c.style.height = v.height + "px"; c.style.top = v.offsetTop + "px"; const l = $(".msgs"); l.scrollTop = l.scrollHeight; }
 window.visualViewport?.addEventListener("resize", fit); window.visualViewport?.addEventListener("scroll", fit);
 function render() {
-  $("#tabs").innerHTML = [["ai", "✦ Assistant"], ["msg", "Messages"], ["notes", "Notifications"], ["pay", "Paiements"]].map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("");
+  $("#tabs").innerHTML = [["ai", "✦ Assistant"], ["msg", "Messages"], ["notes", "Notifications"], ["pay", "Paiements"], ...(data.spots ? [["spots", "Cartes"]] : [])].map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("");
   document.body.classList.toggle("aimode", tab === "ai");
   $("#main").innerHTML = views[tab]();
   const list = $(".msgs"); document.body.style.overflow = list ? "hidden" : "";
@@ -74,7 +78,8 @@ async function alerts() {
   await api("inbox/push", "POST", { endpoint: sub.endpoint }); toast("Alertes activées.");
 }
 addEventListener("hashchange", () => location.reload());
-document.addEventListener("change", e => { if (e.target.id === "file") e.target.parentNode.firstChild.textContent = e.target.files[0] ? "✓" : "+"; if (e.target.id === "new" && e.target.value) run(() => openChat(+e.target.value)); });
+document.addEventListener("change", e => { const spot = e.target.dataset.spot; if (spot) run(async () => { await api("inbox/spot", "POST", { id: +spot, spot: e.target.value }); toast("Enregistré."); });
+  if (e.target.id === "file") e.target.parentNode.firstChild.textContent = e.target.files[0] ? "✓" : "+"; if (e.target.id === "new" && e.target.value) run(() => openChat(+e.target.value)); });
 document.addEventListener("click", e => run(async () => {
   const t = e.target.closest("[data-tab],[data-peer],[data-pay],[data-q],button"); if (!t || !data) return;
   if (t.dataset.tab) { tab = t.dataset.tab; peer = 0; render(); if (tab === "notes") await api("inbox/seen", "POST", {}); }
@@ -85,8 +90,10 @@ document.addEventListener("click", e => run(async () => {
   else if (t.id === "numbers") { await post("numbers", { mpesa: $("#mpesa").value, airtel: $("#airtel").value, orange: $("#orange").value }); toast("Enregistré."); }
   else if (t.dataset.q) { $("#question").value = t.dataset.q; $("#question").focus(); }
   else if (t.id === "saveAuto") { await post("auto", { auto: $("#auto").value }); toast("Enregistré."); }
+  else if (t.id === "saveShop") { await post("shop", { descr: $("#descr").value, ref_type: $("#rtype").value, ref_value: $("#rvalue").value }); toast("Enregistré."); }
+  else if (t.id === "saveEvery") { await post("spot", { every: $("#every").value }); toast("Enregistré."); }
   else if (t.id === "send") await send();
   else if (t.id === "ask") { t.disabled = true; try { await post("ai", { question: $("#question").value }); } finally { t.disabled = false; } }
 }));
-run(async () => { const { user } = await start(); if (!user) return $("#main").innerHTML = "<p>Connecte-toi avec l'icône en haut.</p>"; await load(); const to = +new URLSearchParams(location.search).get("to"); if (to && to !== user.id) { tab = "msg"; await openChat(to); } if (tab === "notes") await api("inbox/seen", "POST", {}); });
+run(async () => { const { user } = await start(); if (!user) return $("#main").innerHTML = "<p>Connecte-toi avec l'icône en haut.</p>"; await load(); const params = new URLSearchParams(location.search), to = params.get("to") === "support" ? data.support : +params.get("to"); if (to && to !== user.id) { tab = "msg"; await openChat(to); const tier = params.get("tier"); if (tier) $("#body").value = `Je souhaite réserver une place sur la carte ${({ 1: "Bleu", 2: "Or", 3: "Violet" })[tier]}.`; } if (tab === "notes") await api("inbox/seen", "POST", {}); });
 </script></body></html>

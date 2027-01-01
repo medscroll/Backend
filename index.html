@@ -3,7 +3,7 @@
 <body>
 <header class="top"><a class="brand" id="brand" href="/">Elsimart</a><input id="search" type="search" placeholder="Rechercher un produit…">
 <details class="acc"><summary aria-label="Mon compte"></summary><div id="auth"></div></details><button id="openCart" aria-label="Panier">🛒<span id="count">0</span></button>
-<nav><button data-view="all" class="on">Tous les produits</button><button data-view="shops">Boutiques ▾</button><button data-view="cats">Catégories ▾</button><button data-view="promo">Promotions</button><button data-view="new">Nouveautés</button><a href="/vendeur">Vendre ici</a><a href="/legal">Aide</a></nav><div id="panel" hidden></div></header>
+<nav><button data-view="all" class="on">Tous les produits ▾</button><button data-view="shops">Boutiques</button><a href="/vendeur">Vendre ici</a><a href="/legal">Aide</a></nav><div id="panel" hidden></div></header>
 <main>
   <div class="slides" id="slides"><img src="/1.jpg" alt="Elsimart, bonne année 2027"><img src="/2.jpg" alt="Elsimart, solutions et performance"><img src="/3.jpg" alt="Elsimart, vos courses simplement"><div class="hero"><h1>Découvrez, achetez, profitez !</h1><p>Des vendeurs vérifiés, une commande simple sur WhatsApp.</p><a class="btn" href="#grid">Explorer le catalogue</a></div></div>
   <ul class="trust"><li>🛡️ Vendeurs vérifiés</li><li>💬 Commande WhatsApp</li><li>🤝 Paiement au vendeur</li><li>🚚 Livraison à convenir</li></ul>
@@ -23,28 +23,9 @@ const persist = () => { try { localStorage.setItem("cart", JSON.stringify(cart))
 const alt = p => rate ? `<small>≈ ${p.currency === "USD" ? money(p.price * rate, "CDF") : money(p.price / rate, "USD")}</small>` : "";
 
 let F = { k: "", v: "", label: "Tous les produits" };
-function pick(k, v, label) { F = { k, v, label }; $("#panel").hidden = true; grid(); $("#title").scrollIntoView({ behavior: "smooth" }); }
-function menu(view) {
-  document.querySelectorAll("[data-view]").forEach(x => x.classList.toggle("on", x.dataset.view === view));
-  const flat = { all: ["", "Tous les produits"], promo: ["promo", "Promotions"], new: ["new", "Nouveautés"] }[view];
-  if (flat) return pick(flat[0], "", flat[1]);
-  const panel = $("#panel"), same = !panel.hidden && panel.dataset.v === view;
-  panel.hidden = same; panel.dataset.v = view;
-  const items = view === "shops" ? [...new Map(products.map(p => [p.seller_id, p])).values()].map(p => ["seller_id", p.seller_id, title(p.shop) + (p.rating ? " ★ " + p.rating : ""), p.shop_image ? `<img src="/img/${esc(p.shop_image)}" alt="">` : `<i>${esc(p.shop[0])}</i>`]) : CATS.map(([n, icon]) => ["category", n, n, `<i>${icon}</i>`]);
-  panel.innerHTML = items.map(([k, v, n, img]) => `<button class="tile" data-k="${k}" data-v="${esc(v)}" data-n="${esc(n)}">${img}<span>${esc(n)}</span></button>`).join("") || "<p>Aucune boutique pour le moment.</p>";
-}
-
-function grid() {
-  const q = $("#search").value.toLowerCase();
-  $("#title").textContent = F.label;
-  const list = products.filter(p => (p.name + " " + p.description).toLowerCase().includes(q) && (!F.k || (F.k === "promo" ? +p.old_price > p.price : F.k === "new" ? products.indexOf(p) < 12 : String(p[F.k]) === F.v)) && (!$("#city").value || (p.city || "").trim().toLowerCase() === $("#city").value));
-  $("#grid").innerHTML = list.map((p, n) => `<article class="card product" data-p="${p.id}" style="--i:${Math.min(n, 8)}">
-    <div class="shot">${p.image ? `<img loading="lazy" src="/img/${esc(p.image)}" alt="">` : ""}${+p.old_price > p.price ? `<b class="deal">-${Math.round((1 - p.price / p.old_price) * 100)} %</b>` : ""}</div>
-    <h3>${esc(p.name)}</h3><div class="cost"><span class="price">${money(p.price, p.currency)}</span>${+p.old_price > p.price ? `<s>${money(+p.old_price, p.currency)}</s>` : ""}</div>${alt(p)}
-    <div class="seller">${p.shop_image ? `<img src="/img/${esc(p.shop_image)}" alt="">` : `<i>${esc(p.shop[0])}</i>`}<span><b>${esc(title(p.shop))} ✓</b><small>${esc(title(p.city))}${p.rating ? " ★ " + p.rating : ""}</small></span></div>
-    <p class="desc">${esc(p.description)}</p>
-    <button data-add="${p.id}" ${p.available ? "" : "disabled"}>${p.available ? "Ajouter au panier" : "Épuisé"}</button></article>`).join("") || "<p class='muted'>Aucun produit pour le moment.</p>";
-}
+function pick(k, v, label) { F = { k, v, label }; $("#panel").hidden = true; grid(); $("#showcase")?.scrollIntoView({ behavior: "smooth" }); }
+function menu() {}
+function grid() {}
 
 function showCart() {
   const lines = products.filter(p => cart[p.id] && p.available), shops = [...new Set(lines.map(p => p.seller_id))];
@@ -62,7 +43,7 @@ function showCart() {
 async function order(shop, button) {
   const name = $("#cname").value.trim(), phone = $("#cphone").value.trim();
   if (!name) return toast("Indique ton nom.", true);
-  const items = products.filter(p => p.seller_id === shop && cart[p.id] && p.available).map(p => ({ id: p.id, qty: cart[p.id], size: pickedSize(p.id) }));
+  const items = products.filter(p => p.seller_id === shop && cart[p.id] && p.available).map(p => ({ id: p.id, qty: cart[p.id], size: pickedSize(p.id), ref: promoCode() }));
   button.disabled = true;
   try {
     const r = await api("orders", "POST", { items, name, phone });
@@ -83,7 +64,7 @@ document.addEventListener("click", e => {
   if (b.dataset.qty) { const k = b.dataset.qty; cart[k] = Math.min(99, cart[k] + Number(b.dataset.d)); if (cart[k] < 1) delete cart[k]; persist(); showCart(); }
   if (b.dataset.order) run(() => order(Number(b.dataset.order), b));
 });
-$("#search").oninput = grid; $("#city").onchange = grid;
+$("#search").oninput = () => grid();
 const promo = p => +p.old_price > p.price ? `<small><s>${money(+p.old_price, p.currency)}</s> <b class="off">-${Math.round((1 - p.price / p.old_price) * 100)} %</b></small>` : "";
 async function sheet(id) {
   const p = products.find(p => p.id == id), d = $("#sheet");

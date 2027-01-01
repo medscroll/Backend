@@ -19,13 +19,13 @@ const sums = (usd, cdf) => [usd ? money(usd, "USD") : "", cdf ? money(cdf, "CDF"
 const day = ms => new Date(ms).toLocaleDateString("fr-FR");
 const currencies = (sel = "USD") => ["USD", "CDF"].map(c => `<option value="${c}" ${c === sel ? "selected" : ""}>${c === "USD" ? "Dollars ($)" : "Francs (FC)"}</option>`).join("");
 
-const PATHS = { bell: "M18 9a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10 21h4", cart: "M3 4h2l2.5 11h11L21 7H6M10 20h.01M17 20h.01", moon: "M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z", back: "M15 5l-7 7 7 7", search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", chat: "M4 5h16v11H9l-5 4z", save: "M6 4h12v17l-6-4-6 4z", share: "M12 15V4M8 8l4-4 4 4M5 13v7h14v-7" };
+const PATHS = { sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19", grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", tag: "M3 12V3h9l9 9-9 9zM8 8h.01", spark: "M12 3c1 6 3 8 9 9-6 1-8 3-9 9-1-6-3-8-9-9 6-1 8-3 9-9z", shirt: "M8 4 3 7l2 5 2-1v9h10v-9l2 1 2-5-5-3a4 4 0 0 1-8 0z", shoe: "M3 8l5 1 4 5 8 2v3H3zM3 16h9", plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4", apple: "M12 8c-4-3-8 0-7 5s4 9 7 7c3 2 6-2 7-7s-3-8-7-5zM12 8c0-3 1-4 3-5", bell: "M18 9a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10 21h4", cart: "M3 4h2l2.5 11h11L21 7H6M10 20h.01M17 20h.01", moon: "M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z", back: "M15 5l-7 7 7 7", search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", chat: "M4 5h16v11H9l-5 4z", save: "M6 4h12v17l-6-4-6 4z", share: "M12 15V4M8 8l4-4 4 4M5 13v7h14v-7" };
 const ico = n => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
 const cartButton = document.querySelector("#openCart");
 if (cartButton) cartButton.firstChild.replaceWith(Object.assign(document.createElement("span"), { innerHTML: ico("cart") }));
 
 // Accord sur la politique, demandé une fois sur chaque appareil
-const CONSENT = "2027-01";
+const CONSENT = "2027-01b";
 let agreed; try { agreed = localStorage.getItem("consent") === CONSENT; } catch {}
 if (!agreed && !location.pathname.startsWith("/legal")) {
   document.body.insertAdjacentHTML("beforeend", `<div class="consent" role="dialog" aria-modal="true"><div><h2>Avant de continuer</h2><p>Lisez nos <a href="/legal">conditions d'utilisation et notre politique de confidentialité</a>.</p><label><input type="checkbox" id="agree"> J'ai lu et j'accepte</label><button id="accept" disabled>Continuer</button></div></div>`);
@@ -104,8 +104,8 @@ try { theme = localStorage.getItem("theme") || theme; } catch {}
 const paint = () => document.documentElement.dataset.theme = theme;
 paint();
 const tb = document.createElement("button");
-tb.className = "theme"; tb.innerHTML = ico("moon"); tb.ariaLabel = "Mode clair ou sombre";
-tb.onclick = () => { theme = theme === "dark" ? "light" : "dark"; paint(); try { localStorage.setItem("theme", theme); } catch {} };
+tb.className = "theme"; tb.innerHTML = ico(theme === "dark" ? "sun" : "moon"); tb.ariaLabel = "Mode clair ou sombre";
+tb.onclick = () => { theme = theme === "dark" ? "light" : "dark"; paint(); tb.innerHTML = ico(theme === "dark" ? "sun" : "moon"); try { localStorage.setItem("theme", theme); } catch {} };
 ($("#auth")?.closest(".acc") || $("#auth"))?.before(tb);
 const WA = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#25d366" d="M12 2a10 10 0 0 0-8.6 15L2 22l5.2-1.4A10 10 0 1 0 12 2z"/><path fill="#fff" d="M8.6 7.2c.3 0 .6 0 .8.5l.9 2.1-.7 1c.9 1.7 2.1 2.9 3.8 3.7l.9-1.1 2.200 1c0 1.300-1.200 2.200-2.400 2.200-2.900 0-7.100-4-7.100-6.900 0-1.300.8-2.500 1.600-2.500z"/></svg>`;
 const GM = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M2 5h20v14H2z"/><path fill="none" stroke="#ea4335" stroke-width="2.6" d="M3.300 19V6.500L12 13l8.700-6.500V19"/></svg>`;

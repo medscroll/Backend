@@ -4,36 +4,103 @@ const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 function pickedSize(id) { return read("sizes", {})[id] || ""; }
 const sizesOf = p => (p.sizes || "").split(",").map(s => s.trim()).filter(Boolean);
 const pic = k => k ? `<img loading="lazy" src="/img/${esc(k)}" alt="">` : "";
-const tile = p => `<a class="tile" href="#p${p.id}">${pic(p.image)}<span><small>${esc(title(p.shop))}</small><b>${money(p.price, p.currency)}</b></span></a>`;
+const isNew = p => Date.now() - Number(p.created || 0) < 3 * 864e5;
+const off = p => +p.old_price > p.price ? Math.round((1 - p.price / p.old_price) * 100) : 0;
+const tile = p => `<a class="pt" href="#p${p.id}">${pic(p.image)}${off(p) ? `<i>-${off(p)} %</i>` : isNew(p) ? `<i class="new">Nouveau</i>` : ""}<span><em>${esc(p.name)}</em><b>${money(p.price, p.currency)}</b><small>${esc(title(p.shop))}</small></span></a>`;
+// Code du promoteur : reçu par un lien (7 jours) ou saisi à la main
+const linked = new URLSearchParams(location.search).get("ref");
+if (linked) write("ref", { code: linked.slice(0, 12), until: Date.now() + 7 * 864e5 });
+function promoCode() { const r = read("ref", null); return r && r.until > Date.now() ? r.code : ""; }
 const page = Object.assign(document.createElement("div"), { id: "page", hidden: true });
 document.body.append(page);
 
-// Blocs de 4 : on alterne les catégories pour varier chaque carré
-function mix() {
+// Blocs de 4 qui alternent boutiques et catégories, sans fin
+const shuffle = l => [...l].sort(() => Math.random() - .5);
+function mix(list, key = p => p.category || p.seller_id) {
   const groups = {};
-  [...products].sort(() => Math.random() - .5).forEach(p => (groups[p.category || p.seller_id] ||= []).push(p));
-  const lists = Object.values(groups), out = [];
+  shuffle(list).forEach(p => (groups[key(p)] ||= []).push(p));
+  const lists = shuffle(Object.values(groups)), out = [];
   while (lists.some(l => l.length)) lists.forEach(l => l.length && out.push(l.pop()));
   return out;
 }
-let touched = 0;
+const chunks = l => Array.from({ length: Math.ceil(l.length / 4) }, (_, i) => l.slice(i * 4, i * 4 + 4));
+const TIERS = { 1: "Bleu", 2: "Or", 3: "Violet" };
+let every = [3, 5, 7], cycle = 0, made = 0, touched = 0;
+// every : Violet (le plus cher) tous les 3 blocs, Or tous les 5, Bleu tous les 7
+const RANK = [3, 2, 1];
+function special(tier) {
+  const list = mix(products.filter(p => p.spot === String(tier)), p => p.seller_id);
+  const start = list.length ? (cycle * 4) % list.length : 0, items = [...list.slice(start), ...list.slice(0, start)].slice(0, 4);
+  return `<div class="block spot t${tier}"><h4>${ico("spark")} Sélection ${TIERS[tier]}</h4>${items.map(tile).join("")}${`<button class="free" data-free="${tier}">Réservez<br>cette place</button>`.repeat(4 - items.length)}</div>`;
+}
+function shopBlocks(q) {
+  const shops = [...new Map(products.map(p => [p.seller_id, p])).values()].filter(s => (s.shop + " " + (s.descr || "")).toLowerCase().includes(q));
+  return shuffle(shops).map(s => `<a class="block shopblock" href="#b${s.seller_id}">${s.shop_image ? pic(s.shop_image) : `<i>${esc(s.shop[0])}</i>`}<b>${esc(title(s.shop))} ✓</b><small>${esc(title(s.city))}${s.rating ? " · ★ " + s.rating : ""}</small><p>${esc(s.descr || "Découvrez les articles de cette boutique.")}</p></a>`);
+}
+function nextCycle() {
+  cycle++;
+  const q = $("#search").value.toLowerCase(), plain = !F.k && !q;
+  let blocks, list = products.filter(p => (p.name + " " + p.description).toLowerCase().includes(q) && (!F.k || F.k === "shops" || (F.k === "promo" ? off(p) : F.k === "new" ? isNew(p) : String(p[F.k]) === F.v)));
+  if (F.k === "shops") blocks = shopBlocks(q);
+  else {
+    const order = () => [...mix(list.filter(isNew)), ...mix(list.filter(p => !isNew(p)))];
+    const groups = chunks(order());
+    while (plain && list.length && groups.length < 7) groups.push(...chunks(mix(list)));
+    blocks = groups.map(g => `<div class="block">${g.some(isNew) ? `<h4 class="newh">${ico("spark")} Nouveautés</h4>` : ""}${g.map(tile).join("")}</div>`);
+  }
+  if (!plain && F.k !== "shops") return blocks;
+  return blocks.flatMap(b => { made++; return [b, ...RANK.filter((t, i) => every[i] && made % every[i] === 0).map(special)]; });
+}
 function showcase() {
   let box = $("#showcase");
   if (!box) {
     $("#title").insertAdjacentHTML("beforebegin", `<section id="showcase" aria-label="Sélection"></section>`);
     box = $("#showcase");
-    ["pointerdown", "wheel"].forEach(e => box.addEventListener(e, () => touched = Date.now(), { passive: true }));
+    ["pointerdown", "wheel", "touchmove"].forEach(e => box.addEventListener(e, () => touched = Date.now(), { passive: true }));
+    box.addEventListener("scroll", () => { if (box.scrollLeft + box.clientWidth * 2.5 > box.scrollWidth) box.insertAdjacentHTML("beforeend", nextCycle().join("")); });
   }
-  const list = mix(), blocks = [];
-  for (let i = 0; i < list.length; i += 4) blocks.push(`<div class="block">${list.slice(i, i + 4).map(tile).join("")}</div>`);
-  box.innerHTML = blocks.join(""); box.scrollLeft = 0;
+  made = 0;
+  box.innerHTML = nextCycle().join("") || `<p class="none">${F.k === "new" ? "Aucune nouveauté pour le moment." : "Aucun produit pour le moment."}</p>`;
+  if (box.querySelector(".block")) for (let i = 0; i < 2 && box.children.length < 4; i++) box.insertAdjacentHTML("beforeend", nextCycle().join(""));
+  box.scrollLeft = 0;
 }
 setInterval(() => {
-  const box = $("#showcase");
-  if (!box || !page.hidden || document.hidden || Date.now() - touched < 10000 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  if (box.scrollLeft + box.clientWidth >= box.scrollWidth - 10) showcase();
-  else box.scrollBy({ left: box.firstElementChild.offsetWidth + 12, behavior: "smooth" });
-}, 4500);
+  const box = $("#showcase"), first = box?.querySelector(".block");
+  if (!first || !page.hidden || document.hidden || document.querySelector("dialog[open]") || Date.now() - touched < 8000) return;
+  const step = first.offsetWidth + 12;
+  if (box.children.length > 40 && box.scrollLeft > step * 12) { for (let i = 0; i < 10; i++) box.firstElementChild.remove(); box.scrollLeft -= step * 10; }
+  box.scrollBy({ left: step, behavior: "smooth" });
+}, 6000);
+
+// Un seul menu pour les produits
+const catIcon = c => /chauss|basket/i.test(c) ? "shoe" : /v[êe]t|mode|habil/i.test(c) ? "shirt" : /[ée]lectr|t[ée]l[ée]ph|inform/i.test(c) ? "plug" : /aliment|fruit|nourr/i.test(c) ? "apple" : /beaut|cosm/i.test(c) ? "spark" : "grid";
+const choice = (k, v, label, icon) => `<button data-k="${k}" data-v="${esc(v)}" data-n="${esc(label)}">${ico(icon)}<span>${esc(label)}</span></button>`;
+grid = () => { if (products.length) showcase(); };
+menu = view => {
+  const panel = $("#panel");
+  document.querySelectorAll("[data-view]").forEach(x => x.classList.toggle("on", x.dataset.view === view));
+  if (view === "shops") return pick("shops", "", "Boutiques");
+  panel.hidden = !panel.hidden && panel.dataset.v === "all"; panel.dataset.v = "all";
+  panel.innerHTML = `<div class="drop">${choice("", "", "Tous les produits", "grid")}<button data-cats>${ico("shirt")}<span>Catégories</span></button>${choice("promo", "", "Promotions", "tag")}${choice("new", "", "Nouveautés", "spark")}</div>`;
+};
+const cats = Object.assign(document.createElement("dialog"), { id: "cats" });
+document.body.append(cats);
+document.addEventListener("click", e => {
+  const t = e.target.closest(`[data-cats],[data-free],#cats button,#panel [data-k=""]`); if (!t) return;
+  if (t.dataset.cats !== undefined) {
+    const list = [...new Set(products.map(p => p.category).filter(Boolean))];
+    cats.innerHTML = `<h3>Catégories</h3><div class="catgrid">${list.map(c => choice("category", c, c, catIcon(c))).join("") || "<p>Aucune catégorie.</p>"}</div><button>Fermer</button>`;
+    $("#panel").hidden = true; cats.showModal();
+  } else if (t.dataset.free) {
+    if (me && products.some(p => p.seller_id === me.id)) location.href = "/inbox?to=support&tier=" + t.dataset.free;
+    else { toast("Place réservée aux vendeurs : devenez vendeur pour la réserver."); setTimeout(() => { if (me) location.href = "/vendeur#account"; }, 1800); }
+  } else { if (t.dataset.k !== undefined) pick(t.dataset.k, t.dataset.v, t.dataset.n); cats.close(); }
+});
+new MutationObserver(() => {
+  const c = $("#cart"); if (!c.firstElementChild || $("#refcode")) return;
+  c.insertAdjacentHTML("beforeend", `<label for="refcode">Code promoteur (facultatif, connexion requise)</label><input id="refcode" maxlength="12" value="${esc(promoCode())}">`);
+  $("#refcode").oninput = e => write("ref", { code: e.target.value.trim().toUpperCase(), until: Date.now() + 7 * 864e5 });
+}).observe($("#cart"), { childList: true });
 
 const bar = () => `<div class="pbar"><button data-go="back" aria-label="Retour">${ico("back")}</button><b>Elsimart</b><a href="#" aria-label="Rechercher" data-go="search">${ico("search")}</a><a href="/inbox#notes" aria-label="Notifications">${ico("bell")}</a><button data-go="cart" aria-label="Panier">${ico("cart")}</button></div>`;
 const action = (attrs, icon, name, text) => `<${attrs.startsWith("href") ? "a" : "button"} class="act" ${attrs}>${ico(icon)}<span><b>${name}</b><small>${text}</small></span></${attrs.startsWith("href") ? "a" : "button"}>`;
@@ -46,7 +113,7 @@ function productPage(p) {
   <h1>${esc(p.name)}</h1><div class="line"><b class="big">${money(p.price, p.currency)}</b>${p.rating ? `<span>★ ${p.rating}</span>` : ""}</div><p>${esc(p.description)}</p>
   ${sizes.length ? `<h3>Choisir la taille ou le modèle</h3><div class="sizes">${sizes.map(s => `<button data-size="${esc(s)}" data-id="${p.id}" class="${pickedSize(p.id) === s ? "on" : ""}">${esc(s)}</button>`).join("")}</div>` : ""}
   <button class="main" data-add="${p.id}" ${p.available ? "" : "disabled"}>${ico("cart")} Ajouter au panier</button>
-  <div class="acts">${action(`href="/inbox?to=${p.seller_id}"`, "chat", "Discuter ici", "Conversation dans Elsimart")}${action(wa(p, `Bonjour, je suis intéressé par « ${p.name} » sur Elsimart.`), "chat", "Discuter sur WhatsApp", "Contacter le vendeur")}${action(`data-fav="${p.id}"`, "save", read("favs", []).includes(p.id) ? "Produit enregistré" : "Enregistrer le produit", "Gardé sur cet appareil")}${action(`data-share="p${p.id}"`, "share", "Partager le produit", "Envoyer le lien")}</div>
+  <div class="acts">${action(`href="/inbox?to=${p.seller_id}"`, "chat", "Discuter ici", "Conversation dans Elsimart")}${action(wa(p, `Bonjour, je suis intéressé par « ${p.name} » sur Elsimart.`), "chat", "Discuter sur WhatsApp", "Contacter le vendeur")}${action(`data-fav="${p.id}"`, "save", read("favs", []).includes(p.id) ? "Produit enregistré" : "Enregistrer le produit", "Gardé sur cet appareil")}${action(`data-share="p${p.id}"`, "share", "Partager le produit", "Envoyer le lien")}${p.ref_type ? action(`data-earn="${p.id}"`, "tag", "Partager et gagner", `${p.ref_type === "pct" ? p.ref_value + " %" : p.ref_value + " $"} par vente payée, versé par le vendeur`) : ""}</div>
   <div class="who">${pic(p.shop_image)}<span><b>${esc(title(p.shop))}</b><small>Boutique vérifiée · ${esc(title(p.city))}</small></span></div><a class="visit" href="#b${p.seller_id}">Visiter la boutique</a>
   ${others.length ? `<h3>Aussi dans cette boutique</h3><div class="tiles">${others.map(tile).join("")}</div>` : ""}`;
 }
@@ -71,11 +138,17 @@ async function route() {
 sheet = async id => { location.hash = "p" + id; };
 addEventListener("hashchange", () => run(route));
 page.addEventListener("click", e => run(async () => {
-  const t = e.target.closest("[data-go],[data-size],[data-fav],[data-share]"); if (!t) return;
-  const { go, size, fav, share } = t.dataset;
+  const t = e.target.closest("[data-go],[data-size],[data-fav],[data-share],[data-earn]"); if (!t) return;
+  const { go, size, fav, share, earn } = t.dataset;
+  if (earn) {
+    if (!me) return toast("Connectez-vous pour obtenir votre lien personnel.");
+    const { code } = await api("inbox/code", "POST", {}), url = `${location.origin}/?ref=${code}#p${earn}`, text = `Mon code Elsimart : ${code}`;
+    if (navigator.share) await navigator.share({ text, url }).catch(() => {}); else { await navigator.clipboard.writeText(url); toast("Lien copié. Votre code : " + code); }
+    return;
+  }
   if (go) { e.preventDefault(); if (go === "back") return history.length > 1 ? history.back() : (location.hash = ""); location.hash = ""; if (go === "cart") $("#openCart").click(); else $("#search").focus(); }
   else if (size) { write("sizes", { ...read("sizes", {}), [t.dataset.id]: size }); t.parentNode.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === t)); }
   else if (fav) { const f = read("favs", []), n = +fav; write("favs", f.includes(n) ? f.filter(x => x !== n) : [...f, n]); await route(); }
   else if (share) { const url = location.origin + "/#" + share; if (navigator.share) await navigator.share({ url }).catch(() => {}); else { await navigator.clipboard.writeText(url); toast("Lien copié"); } }
 }));
-const wait = setInterval(() => { if (!products.length) return; clearInterval(wait); showcase(); run(route); }, 250);
+const wait = setInterval(() => { if (!products.length) return; clearInterval(wait); showcase(); run(route); api("spots").then(r => { every = r.every.split(",").map(Number); showcase(); }).catch(() => {}); }, 250);
