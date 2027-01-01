@@ -19,6 +19,21 @@ const sums = (usd, cdf) => [usd ? money(usd, "USD") : "", cdf ? money(cdf, "CDF"
 const day = ms => new Date(ms).toLocaleDateString("fr-FR");
 const currencies = (sel = "USD") => ["USD", "CDF"].map(c => `<option value="${c}" ${c === sel ? "selected" : ""}>${c === "USD" ? "Dollars ($)" : "Francs (FC)"}</option>`).join("");
 
+const PATHS = { bell: "M18 9a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10 21h4", cart: "M3 4h2l2.5 11h11L21 7H6M10 20h.01M17 20h.01", moon: "M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z", back: "M15 5l-7 7 7 7", search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", chat: "M4 5h16v11H9l-5 4z", save: "M6 4h12v17l-6-4-6 4z", share: "M12 15V4M8 8l4-4 4 4M5 13v7h14v-7" };
+const ico = n => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
+const cartButton = document.querySelector("#openCart");
+if (cartButton) cartButton.firstChild.replaceWith(Object.assign(document.createElement("span"), { innerHTML: ico("cart") }));
+
+// Accord sur la politique, demandé une fois sur chaque appareil
+const CONSENT = "2027-01";
+let agreed; try { agreed = localStorage.getItem("consent") === CONSENT; } catch {}
+if (!agreed && !location.pathname.startsWith("/legal")) {
+  document.body.insertAdjacentHTML("beforeend", `<div class="consent" role="dialog" aria-modal="true"><div><h2>Avant de continuer</h2><p>Lisez nos <a href="/legal">conditions d'utilisation et notre politique de confidentialité</a>.</p><label><input type="checkbox" id="agree"> J'ai lu et j'accepte</label><button id="accept" disabled>Continuer</button></div></div>`);
+  const box = document.querySelector(".consent"), ok = box.querySelector("#accept");
+  box.querySelector("#agree").onchange = e => ok.disabled = !e.target.checked;
+  ok.onclick = () => { try { localStorage.setItem("consent", CONSENT); } catch {} box.remove(); };
+}
+
 // Majuscule aux mots importants, pas aux prépositions ni aux articles
 const SMALL = /^(de|du|des|la|le|les|et|à|au|aux|en|chez|pour|par|sur|of|the|and)$/i;
 const title = s => String(s ?? "").trim().split(/\s+/).map((w, i) => i && SMALL.test(w) ? w.toLowerCase() : w === w.toUpperCase() || w === w.toLowerCase() ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w).join(" ");
@@ -51,7 +66,7 @@ async function start(pre) {
   avatar(store.get("avatar"));
   if (user && !$(".bell")) {
     box.closest(".acc").insertAdjacentHTML("beforebegin", `<a class="aibtn" href="/inbox#ai" aria-label="Elsimart AI"><svg viewBox="0 0 24 24"><path d="M11 5c.8 4.2 2.8 6.2 7 7-4.2.8-6.2 2.8-7 7-.8-4.2-2.8-6.2-7-7 4.2-.8 6.2-2.8 7-7z"/><circle cx="18" cy="5" r="1.8"/></svg></a>`);
-    box.closest(".acc").insertAdjacentHTML("afterend", `<a class="bell" href="/inbox" aria-label="Messages et notifications">🔔<i hidden></i></a>`);
+    box.closest(".acc").insertAdjacentHTML("afterend", `<a class="bell" href="/inbox" aria-label="Messages et notifications">${ico("bell")}<i hidden></i></a>`);
     const count = () => document.hidden || api("inbox/count").then(({ n }) => { const i = $(".bell i"); i.hidden = !n; i.textContent = n > 99 ? "99+" : n; }).catch(() => {});
     count(); setInterval(count, 90000);
   }
@@ -74,8 +89,8 @@ async function start(pre) {
 
 const CATS = [["Alimentation","🍎"],["Vêtements","👕"],["Électronique","📱"],["Beauté","💄"],["Maison","🏠"],["Autres","🧺"]];
 const catField = v => `<label for="cat">Catégorie</label><select id="cat"><option value="">Choisir…</option>${CATS.map(([n]) => `<option ${n === v ? "selected" : ""}>${n}</option>`).join("")}</select>`;
-const extraFields = p => catField(p.category) + `<label for="qty">Quantité en stock (même approximative, ex. 20 ou 100)</label><input id="qty" type="number" min="0" inputmode="numeric" value="${esc(p.qty)}"><label for="old_price">Ancien prix (promo, facultatif)</label><input id="old_price" type="number" min="0" step="0.01" value="${+p.old_price || ""}"><label for="more">Autres photos (3 maximum)</label><input id="more" type="file" accept="image/*" multiple>`;
-const extras = async () => ({ qty: $("#qty").value, category: $("#cat").value, old_price: $("#old_price").value, photos: await Promise.all([...$("#more").files].slice(0, 3).map(f => compress(f, 600, 90000))) });
+const extraFields = p => catField(p.category) + `<label for="sizes">Tailles, pointures ou modèles (séparés par des virgules)</label><input id="sizes" maxlength="120" value="${esc(p.sizes)}"><label for="qty">Quantité en stock (même approximative, ex. 20 ou 100)</label><input id="qty" type="number" min="0" inputmode="numeric" value="${esc(p.qty)}"><label for="old_price">Ancien prix (promo, facultatif)</label><input id="old_price" type="number" min="0" step="0.01" value="${+p.old_price || ""}"><label for="more">Autres photos (3 maximum)</label><input id="more" type="file" accept="image/*" multiple>`;
+const extras = async () => ({ sizes: $("#sizes").value, qty: $("#qty").value, category: $("#cat").value, old_price: $("#old_price").value, photos: await Promise.all([...$("#more").files].slice(0, 3).map(f => compress(f, 600, 90000))) });
 function ask(title, value, type) {
   return new Promise(done => {
     const d = document.createElement("dialog");
@@ -89,7 +104,7 @@ try { theme = localStorage.getItem("theme") || theme; } catch {}
 const paint = () => document.documentElement.dataset.theme = theme;
 paint();
 const tb = document.createElement("button");
-tb.className = "theme"; tb.textContent = "🌓"; tb.ariaLabel = "Mode clair ou sombre";
+tb.className = "theme"; tb.innerHTML = ico("moon"); tb.ariaLabel = "Mode clair ou sombre";
 tb.onclick = () => { theme = theme === "dark" ? "light" : "dark"; paint(); try { localStorage.setItem("theme", theme); } catch {} };
 ($("#auth")?.closest(".acc") || $("#auth"))?.before(tb);
 const WA = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#25d366" d="M12 2a10 10 0 0 0-8.6 15L2 22l5.2-1.4A10 10 0 1 0 12 2z"/><path fill="#fff" d="M8.6 7.2c.3 0 .6 0 .8.5l.9 2.1-.7 1c.9 1.7 2.1 2.9 3.8 3.7l.9-1.1 2.200 1c0 1.300-1.200 2.200-2.400 2.200-2.900 0-7.100-4-7.100-6.900 0-1.300.8-2.500 1.600-2.500z"/></svg>`;

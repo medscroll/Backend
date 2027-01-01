@@ -15,6 +15,7 @@
 </main>
 <dialog id="cart"></dialog><dialog id="sheet"></dialog>
 <script src="/app.js"></script>
+<script src="/shop.js" defer></script>
 <script>
 let products = [], rate = 0, me = null, cart = {};
 try { cart = JSON.parse(localStorage.getItem("cart")) || {}; } catch {}
@@ -61,7 +62,7 @@ function showCart() {
 async function order(shop, button) {
   const name = $("#cname").value.trim(), phone = $("#cphone").value.trim();
   if (!name) return toast("Indique ton nom.", true);
-  const items = products.filter(p => p.seller_id === shop && cart[p.id] && p.available).map(p => ({ id: p.id, qty: cart[p.id] }));
+  const items = products.filter(p => p.seller_id === shop && cart[p.id] && p.available).map(p => ({ id: p.id, qty: cart[p.id], size: pickedSize(p.id) }));
   button.disabled = true;
   try {
     const r = await api("orders", "POST", { items, name, phone });

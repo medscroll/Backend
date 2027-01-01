@@ -88,5 +88,5 @@ document.addEventListener("click", e => run(async () => {
   else if (t.id === "send") await send();
   else if (t.id === "ask") { t.disabled = true; try { await post("ai", { question: $("#question").value }); } finally { t.disabled = false; } }
 }));
-run(async () => { const { user } = await start(); if (!user) return $("#main").innerHTML = "<p>Connecte-toi avec l'icône en haut.</p>"; await load(); if (tab === "notes") await api("inbox/seen", "POST", {}); });
+run(async () => { const { user } = await start(); if (!user) return $("#main").innerHTML = "<p>Connecte-toi avec l'icône en haut.</p>"; await load(); const to = +new URLSearchParams(location.search).get("to"); if (to && to !== user.id) { tab = "msg"; await openChat(to); } if (tab === "notes") await api("inbox/seen", "POST", {}); });
 </script></body></html>

@@ -32,7 +32,7 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS v2_customers_seller ON v2_customers(seller_id, name)"
 ];
 let ready, jwks, jwksAt = 0;
-const init = db => ready ||= db.batch(SCHEMA.map(s => db.prepare(s))).then(() => Promise.all(["v2_products ADD COLUMN category", "v2_sellers ADD COLUMN image", "v2_products ADD COLUMN old_price", "v2_products ADD COLUMN photos", "v2_sellers ADD COLUMN pay", "v2_orders ADD COLUMN pay_ref", "v2_orders ADD COLUMN stocked", "v2_products ADD COLUMN qty", "v2_products ADD COLUMN qty0", "v2_sellers ADD COLUMN auto"].map(c => db.prepare(`ALTER TABLE ${c} TEXT DEFAULT ''`).run().catch(() => {})))).catch(e => { ready = null; throw e; });
+const init = async db => { if (ready) return; await db.batch(SCHEMA.map(s => db.prepare(s))).then(() => Promise.all(["v2_products ADD COLUMN category", "v2_sellers ADD COLUMN image", "v2_products ADD COLUMN old_price", "v2_products ADD COLUMN photos", "v2_sellers ADD COLUMN pay", "v2_orders ADD COLUMN pay_ref", "v2_orders ADD COLUMN stocked", "v2_products ADD COLUMN qty", "v2_products ADD COLUMN qty0", "v2_sellers ADD COLUMN auto", "v2_products ADD COLUMN sizes"].map(c => db.prepare(`ALTER TABLE ${c} TEXT DEFAULT ''`).run().catch(() => {})))).catch(e => { ready = null; throw e; }); ready = true; };
 
 class Bad extends Error { constructor(m, status = 400) { super(m); this.status = status; } }
 const need = (ok, message, status) => { if (!ok) throw new Bad(message, status); };
@@ -122,7 +122,7 @@ async function route(request, env, url, ctx) {
     .filter(Boolean);
   if (user) user.admin = adminEmails.includes(user.email.toLowerCase());
 
-  const catalog = () => all("SELECT p.id,p.name,p.description,p.price,p.currency,p.image,p.available,p.seller_id,s.shop,s.city,p.category,s.image shop_image,p.old_price,p.photos,(SELECT ROUND(AVG(stars),1) FROM v2_reviews r WHERE r.seller_id=p.seller_id) rating FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' AND s.paid_until>? ORDER BY p.id DESC LIMIT 200", now);
+  const catalog = () => all("SELECT p.id,p.name,p.description,p.price,p.currency,p.image,p.available,p.seller_id,s.shop,s.city,p.category,s.image shop_image,s.whatsapp,p.old_price,p.photos,p.sizes,(SELECT ROUND(AVG(stars),1) FROM v2_reviews r WHERE r.seller_id=p.seller_id) rating FROM v2_products p JOIN v2_sellers s ON s.user_id=p.seller_id WHERE p.status='approved' AND s.status='verified' AND s.paid_until>? ORDER BY p.id DESC LIMIT 200", now);
   if (path === "/api/config" || path === "/api/home") {
     const s = await settings();
     const config = { emails: adminEmails, clientId: env.GOOGLE_CLIENT_ID || "", site_name: s.site_name || "Elsimart", rate: Number(s.rate) || 0, banner_text: s.banner_text || "", banner_image: s.banner_image || "" };
@@ -167,7 +167,7 @@ async function route(request, env, url, ctx) {
     const lines = items.map(i => {
       const p = rows.find(r => r.id === Number(i.id)), qty = Math.min(99, Math.max(1, Math.floor(Number(i.qty) || 1)));
       total[p.currency] += p.price * qty;
-      return { id: p.id, name: p.name, qty, price: p.price, currency: p.currency };
+      return { id: p.id, name: p.name + (txt(i.size, 20) ? ` (${txt(i.size, 20)})` : ""), qty, price: p.price, currency: p.currency };
     });
     const ref = "CMD-" + random(3).toUpperCase(), shop = rows[0];
     await q("INSERT INTO v2_orders(ref,seller_id,buyer_id,client,phone,items,usd,cdf,ip,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", ref, shop.seller_id, user?.id ?? null, client, tel, JSON.stringify(lines), total.USD, total.CDF, ip, now).run();
@@ -295,6 +295,7 @@ async function route(request, env, url, ctx) {
     if (old) await q("UPDATE v2_products SET name=?,description=?,price=?,currency=?,image=?,status=?,note='',category=?,old_price=?,photos=? WHERE id=?", name, description, price, cur, img, status, category, old_price, photos, old.id).run();
     let pid = old?.id;
     if (!old) pid = (await q("INSERT INTO v2_products(seller_id,name,description,price,currency,image,status,category,old_price,photos) VALUES(?,?,?,?,?,?,?,?,?,?)", sellerId, name, description, price, cur, img, status, category, old_price, photos).run()).meta.last_row_id;
+    if (b.sizes !== undefined) await q("UPDATE v2_products SET sizes=? WHERE id=?", txt(b.sizes, 120), pid).run();
     if (b.qty !== undefined && String(b.qty) !== String(old?.qty ?? "")) {
       const n = b.qty === "" ? "" : String(Math.min(100000, Math.max(0, Math.floor(Number(b.qty) || 0))));
       await q("UPDATE v2_products SET qty=?,qty0=?,available=? WHERE id=?", n, n, n === "0" ? 0 : 1, pid).run();
