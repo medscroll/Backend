@@ -25,7 +25,7 @@ function mix(list, key = p => p.category || p.seller_id) {
 }
 const chunks = l => Array.from({ length: Math.ceil(l.length / 4) }, (_, i) => l.slice(i * 4, i * 4 + 4));
 const TIERS = { 1: "Bleu", 2: "Or", 3: "Violet" };
-let isSeller = false, every = [3, 5, 7], cycle = 0, made = 0, touched = 0;
+let isSeller = false, every = [3, 5, 7], cycle = 0, made = 0, touched = false, last = Date.now();
 // every : Violet (le plus cher) tous les 3 blocs, Or tous les 5, Bleu tous les 7
 const RANK = [3, 2, 1];
 function special(tier) {
@@ -57,7 +57,7 @@ function showcase() {
   if (!box) {
     $("#title").insertAdjacentHTML("beforebegin", `<section id="showcase" aria-label="Sélection"></section>`);
     box = $("#showcase");
-    ["pointerdown", "wheel", "touchmove"].forEach(e => box.addEventListener(e, () => touched = Date.now(), { passive: true }));
+    ["pointerdown", "wheel", "touchmove"].forEach(e => box.addEventListener(e, () => { touched = true; last = Date.now() - 2000; }, { passive: true }));
     box.addEventListener("scroll", () => { if (box.scrollLeft + box.clientWidth * 2.5 > box.scrollWidth) box.insertAdjacentHTML("beforeend", nextCycle().join("")); });
   }
   made = 0;
@@ -67,11 +67,15 @@ function showcase() {
 }
 setInterval(() => {
   const box = $("#showcase"), first = box?.querySelector(".block");
-  if (!first || !page.hidden || document.hidden || document.querySelector("dialog[open]") || Date.now() - touched < 8000) return;
+  if (!first) return;
+  const r = box.getBoundingClientRect(), seen = r.top < innerHeight * .75 && r.bottom > innerHeight * .25;
+  if (!seen || !page.hidden || document.hidden || document.querySelector("dialog[open],.consent")) { last = Date.now() - (touched ? 2000 : 0); return; }
+  if (Date.now() - last < (touched ? 7000 : 3000)) return;
+  last = Date.now();
   const step = first.offsetWidth + 12;
   if (box.children.length > 40 && box.scrollLeft > step * 12) { for (let i = 0; i < 10; i++) box.firstElementChild.remove(); box.scrollLeft -= step * 10; }
   box.scrollBy({ left: step, behavior: "smooth" });
-}, 6000);
+}, 500);
 
 // Un seul menu pour les produits
 const catIcon = c => /chauss|basket/i.test(c) ? "shoe" : /v[êe]t|mode|habil/i.test(c) ? "shirt" : /[ée]lectr|t[ée]l[ée]ph|inform/i.test(c) ? "plug" : /aliment|fruit|nourr/i.test(c) ? "apple" : /beaut|cosm/i.test(c) ? "spark" : "grid";
@@ -110,7 +114,7 @@ function productPage(p) {
   const sizes = sizesOf(p), others = products.filter(x => x.seller_id === p.seller_id && x.id !== p.id).slice(0, 4);
   return `<div class="gallery">${[p.image, ...(p.photos || "").split(",")].filter(Boolean).map(pic).join("")}</div>
   <div class="line"><span class="dispo ${p.available ? "" : "off"}">${p.available ? "Disponible" : "Épuisé"}</span><small>Référence : PRD-${String(p.id).padStart(3, "0")}</small></div>
-  <h1>${esc(p.name)}</h1><div class="line"><b class="big">${money(p.price, p.currency)}</b>${p.rating ? `<span>★ ${p.rating}</span>` : ""}</div><p>${esc(p.description)}</p>
+  <h1>${esc(p.name)}</h1><div class="line"><b class="big">${money(p.price, p.currency)}</b>${p.rating ? `<span>★ ${p.rating}</span>` : ""}</div><p>${links(p.description)}</p>
   ${sizes.length ? `<h3>Choisir la taille ou le modèle</h3><div class="sizes">${sizes.map(s => `<button data-size="${esc(s)}" data-id="${p.id}" class="${pickedSize(p.id) === s ? "on" : ""}">${esc(s)}</button>`).join("")}</div>` : ""}
   <button class="main" data-add="${p.id}" ${p.available ? "" : "disabled"}>${ico("cart")} Ajouter au panier</button>
   <div class="acts">${action(`href="/inbox?to=${p.seller_id}"`, "chat", "Discuter ici", "Conversation dans Elsimart")}${action(wa(p, `Bonjour, je suis intéressé par « ${p.name} » sur Elsimart.`), "chat", "Discuter sur WhatsApp", "Contacter le vendeur")}${action(`data-fav="${p.id}"`, "save", read("favs", []).includes(p.id) ? "Produit enregistré" : "Enregistrer le produit", "Gardé sur cet appareil")}${action(`data-share="p${p.id}"`, "share", "Partager le produit", "Envoyer le lien")}${p.ref_type ? action(`data-earn="${p.id}"`, "tag", "Partager et gagner", `${p.ref_type === "pct" ? p.ref_value + " %" : p.ref_value + " $"} par vente payée, versé par le vendeur`) : ""}</div>
@@ -153,7 +157,7 @@ page.addEventListener("click", e => run(async () => {
 }));
 function announce(a) {
   if (!a || read("ann", 0) >= a.id || document.querySelector(".consent")) return;
-  const d = Object.assign(document.createElement("dialog"), { id: "cats", innerHTML: `<h3>${ico("bell")} Annonce</h3><p>${esc(a.text)}</p><button>Compris</button>` });
+  const d = Object.assign(document.createElement("dialog"), { id: "cats", innerHTML: `<h3>${ico("bell")} Annonce</h3><p>${links(a.text)}</p><button>Compris</button>` });
   d.querySelector("button").onclick = () => { write("ann", a.id); d.remove(); };
   document.body.append(d); d.showModal();
 }

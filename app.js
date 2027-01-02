@@ -34,6 +34,8 @@ if (!agreed && !location.pathname.startsWith("/legal")) {
   ok.onclick = () => { try { localStorage.setItem("consent", CONSENT); } catch {} box.remove(); };
 }
 
+const links = s => esc(s).replace(/https?:\/\/[^\s<]*[^\s<.,;:!?)]/g, u => `<a class="ext" href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+
 // Majuscule aux mots importants, pas aux prépositions ni aux articles
 const SMALL = /^(de|du|des|la|le|les|et|à|au|aux|en|chez|pour|par|sur|of|the|and)$/i;
 const title = s => String(s ?? "").trim().split(/\s+/).map((w, i) => i && SMALL.test(w) ? w.toLowerCase() : w === w.toUpperCase() || w === w.toLowerCase() ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w).join(" ");

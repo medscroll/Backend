@@ -161,3 +161,6 @@ body.aimode .top nav button{background:#1c1c1e;color:#fff}body.aimode .top nav b
 
 .plan{border-top:4px solid #3b82f6}.plan.business{border-color:#a855f7}.plan.enterprise{border-color:#f97316}
 .plan button{display:flex;justify-content:space-between;width:100%;margin:6px 0;background:#1a2238;color:#fff}.plan button.on{background:#1767ff}
+
+.block{grid-template-columns:repeat(2,minmax(0,1fr))}.block .free{width:100%;min-width:0;align-self:start;aspect-ratio:11/16;padding:6px;box-sizing:border-box}
+a.ext{color:#60a5fa;text-decoration:underline;overflow-wrap:anywhere}.bubble.mine a.ext{color:#fff}

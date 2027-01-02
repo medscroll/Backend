@@ -455,7 +455,7 @@ async function route(request, env, url, ctx) {
     }
     if (path === "/api/admin/settings") {
       const old = await settings(), next = {};
-      for (const [k, max] of [["site_name", 40], ["payment_info", 600], ["banner_text", 200], ["shop_name", 60]]) if (k in b) next[k] = txt(b[k], max);
+      for (const [k, max] of [["site_name", 40], ["payment_info", 600], ["banner_text", 400], ["shop_name", 60]]) if (k in b) next[k] = txt(b[k], max);
       if ("rate" in b) next.rate = b.rate === "" ? "" : String(amount(b.rate));
       if (b.shop_whatsapp) next.shop_whatsapp = phone(b.shop_whatsapp);
       if (b.banner) { next.banner_image = await image(b.banner, 400000); await dropImage(old.banner_image); }
